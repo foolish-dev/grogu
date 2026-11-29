@@ -459,6 +459,9 @@ fn read_teleia_theme() -> Result<Option<String>> {
         return Ok(None);
     }
     let conn = Connection::open(&path).with_context(|| format!("open {}", path.display()))?;
+    // Same live DB as apply_teleia — wait out a brief lock instead of erroring.
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .with_context(|| format!("set busy_timeout on {}", path.display()))?;
     let mut stmt = conn.prepare("SELECT value FROM prefs WHERE key = 'theme'")?;
     let mut rows = stmt.query([])?;
     if let Some(row) = rows.next()? {
@@ -508,6 +511,13 @@ fn apply_teleia(theme: &Theme, dry_run: bool) -> Result<String> {
         return Ok(msg);
     }
     let conn = Connection::open(&path).with_context(|| format!("open {}", path.display()))?;
+    // teleia's sqlite is live: teleia writes to it every turn, and grogu runs as
+    // a wallpaper hook while teleia is up. Wait out a brief write lock rather than
+    // failing with SQLITE_BUSY, which would abort the whole repaint here — teleia
+    // is only the 3rd of grogu's targets, so the terminals/kbd/sddm after it
+    // would be left unpainted.
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .with_context(|| format!("set busy_timeout on {}", path.display()))?;
     conn.execute(
         "INSERT OR REPLACE INTO prefs (key, value) VALUES ('theme', ?1)",
         params![teleia_slug],
