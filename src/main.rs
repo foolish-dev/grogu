@@ -1349,8 +1349,45 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
     ))
 }
 
-/// Drive the ASUS Aura LEDs to the palette's primary accent (`theme.blue`, the
-/// value noctalia uses for `mPrimary`) with a `static` single-colour effect.
+/// RGB saturation (max channel − min channel) of a `#rrggbb` hex, 0 for a
+/// malformed or non-ASCII value. Guards ASCII so the byte slices can't land
+/// mid-codepoint on a 6-byte multibyte string.
+fn rgb_saturation(hex: &str) -> u16 {
+    let s = hex.trim_start_matches('#');
+    if s.len() != 6 || !s.is_ascii() {
+        return 0;
+    }
+    let ch = |a: usize, b: usize| u16::from_str_radix(&s[a..b], 16).unwrap_or(0);
+    let (r, g, b) = (ch(0, 2), ch(2, 4), ch(4, 6));
+    r.max(g).max(b) - r.min(g).min(b)
+}
+
+/// The most saturated of the eight chromatic accents, as a `#`-stripped hex.
+/// Backlight-friendly (the accents are already clamped to a readable
+/// lightness) and tracks the wallpaper's dominant colour.
+fn most_vivid_accent(theme: &Theme) -> &str {
+    [
+        &theme.red,
+        &theme.orange,
+        &theme.yellow,
+        &theme.green,
+        &theme.cyan,
+        &theme.blue,
+        &theme.purple,
+        &theme.magenta,
+    ]
+    .into_iter()
+    .max_by_key(|hex| rgb_saturation(hex))
+    .map(|hex| hex.trim_start_matches('#'))
+    .unwrap_or("")
+}
+
+/// Drive the ASUS Aura LEDs to the palette's most vivid accent with a `static`
+/// single-colour effect. "Most vivid" = highest RGB saturation among the eight
+/// chromatic accents, so the keyboard picks up each wallpaper's dominant
+/// colour and visibly changes with it — the fixed blue accent lands on nearly
+/// the same hue for every wallpaper of a given palette (e.g. gruvbox), which
+/// looks like it never changes.
 ///
 /// Targets the keyboard (the default zone) and both lightbar zones
 /// (`lightbar-left`/`lightbar-right`), each independently, so a ROG model with
@@ -1367,7 +1404,7 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
 /// prints a `NotSupported` message but still exits 0, so that case is detected
 /// from the output text rather than the exit status.
 fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
-    let colour = theme.blue.trim_start_matches('#');
+    let colour = most_vivid_accent(theme);
     // (label, zone-arg); None = the default (keyboard) zone.
     let targets: [(&str, Option<&str>); 3] = [
         ("keyboard", None),
@@ -1976,9 +2013,12 @@ mod tests {
         let msg = apply_kbd(&t, true).unwrap();
         assert!(msg.contains("effect static"), "{msg}");
         assert!(
-            msg.contains(&format!("-c {}", t.blue.trim_start_matches('#'))),
+            msg.contains(&format!("-c {}", most_vivid_accent(&t))),
             "{msg}"
         );
+        // Tokyo Night's most-saturated accent is magenta (#ff007c), not the
+        // blue it used to hardcode.
+        assert_eq!(most_vivid_accent(&t), "ff007c");
         // Keyboard (default zone) plus both lightbar zones are each driven.
         assert!(msg.contains("kbd keyboard:"), "{msg}");
         assert!(msg.contains("--zone lightbar-left"), "{msg}");
