@@ -45,6 +45,12 @@ struct Theme {
     /// True if this palette was extracted from a wallpaper. teleia falls
     /// back to the nearest predefined theme's name in this mode.
     extracted: bool,
+    /// The wallpaper's dominant colour (the most-populous k-means cluster),
+    /// clamped bright + vivid for an LED backlight. Drives the keyboard so it
+    /// tracks the wallpaper rather than the hue-normalised accents (which look
+    /// alike across a shared palette). Empty for predefined themes, where the
+    /// keyboard falls back to the most vivid accent.
+    dominant: String,
     bg: String,
     bg_hl: String,
     fg: String,
@@ -84,6 +90,7 @@ fn predefined_themes() -> Vec<Theme> {
         Theme {
             slug: "tokyo-night".into(),
             extracted: false,
+            dominant: String::new(),
             bg: "#1a1b26".into(),
             bg_hl: "#283457".into(),
             fg: "#c0caf5".into(),
@@ -108,6 +115,7 @@ fn predefined_themes() -> Vec<Theme> {
         Theme {
             slug: "catppuccin".into(),
             extracted: false,
+            dominant: String::new(),
             bg: "#1e1e2e".into(),
             bg_hl: "#313244".into(),
             fg: "#cdd6f4".into(),
@@ -133,6 +141,7 @@ fn predefined_themes() -> Vec<Theme> {
         Theme {
             slug: "dracula".into(),
             extracted: false,
+            dominant: String::new(),
             bg: "#282a36".into(),
             bg_hl: "#44475a".into(),
             fg: "#f8f8f2".into(),
@@ -1382,12 +1391,13 @@ fn most_vivid_accent(theme: &Theme) -> &str {
     .unwrap_or("")
 }
 
-/// Drive the ASUS Aura LEDs to the palette's most vivid accent with a `static`
-/// single-colour effect. "Most vivid" = highest RGB saturation among the eight
-/// chromatic accents, so the keyboard picks up each wallpaper's dominant
-/// colour and visibly changes with it — the fixed blue accent lands on nearly
-/// the same hue for every wallpaper of a given palette (e.g. gruvbox), which
-/// looks like it never changes.
+/// Drive the ASUS Aura LEDs with a `static` single-colour effect. For an
+/// extracted palette the colour is the wallpaper's `dominant` cluster
+/// (backlight-clamped), so the keyboard tracks the wallpaper; the
+/// hue-normalised accents look alike across a shared palette (e.g. gruvbox),
+/// which is why the fixed blue accent looked like it never changed. Predefined
+/// palettes have no dominant, so they fall back to the most vivid accent
+/// (highest RGB saturation of the eight).
 ///
 /// Targets the keyboard (the default zone) and both lightbar zones
 /// (`lightbar-left`/`lightbar-right`), each independently, so a ROG model with
@@ -1404,7 +1414,13 @@ fn most_vivid_accent(theme: &Theme) -> &str {
 /// prints a `NotSupported` message but still exits 0, so that case is detected
 /// from the output text rather than the exit status.
 fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
-    let colour = most_vivid_accent(theme);
+    // Extracted themes carry the wallpaper's dominant colour; predefined ones
+    // don't, so fall back to the most vivid accent there.
+    let colour = if theme.dominant.is_empty() {
+        most_vivid_accent(theme)
+    } else {
+        theme.dominant.trim_start_matches('#')
+    };
     // (label, zone-arg); None = the default (keyboard) zone.
     let targets: [(&str, Option<&str>); 3] = [
         ("keyboard", None),
@@ -1607,9 +1623,19 @@ fn extract_palette(path: &Path) -> Result<Theme> {
 
     let black_lab = Lab::new(bg_lab.l * 0.5, bg_lab.a, bg_lab.b);
 
+    // The most-populous cluster is the wallpaper's dominant colour; made
+    // backlight-bright + vivid, it drives the keyboard (see apply_kbd).
+    let dominant = backlight_hex(
+        centroids
+            .first()
+            .copied()
+            .unwrap_or_else(|| Lab::new(60.0, 0.0, 0.0)),
+    );
+
     let t = Theme {
         slug: "grogu-extracted".into(),
         extracted: true,
+        dominant,
         bg: lab_to_hex(bg_lab),
         bg_hl: lab_to_hex(bg_hl_lab),
         fg: lab_to_hex(fg_lab),
@@ -1707,6 +1733,23 @@ fn lab_hue_deg(c: Lab) -> f32 {
 fn hue_distance(a: f32, b: f32) -> f32 {
     let d = (a - b).abs() % 360.0;
     d.min(360.0 - d)
+}
+
+/// A Lab colour fit for an LED backlight: bright (L clamped 55–75) and at
+/// least `MIN_ACCENT_CHROMA` saturated (scaled up, hue preserved), so a dark
+/// or muted dominant cluster still shows as a visible colour on the keys.
+fn backlight_hex(c: Lab) -> String {
+    let l = c.l.clamp(55.0, 75.0);
+    let chroma = (c.a * c.a + c.b * c.b).sqrt();
+    let (a, b) = if chroma < 1e-3 {
+        (MIN_ACCENT_CHROMA, 0.0)
+    } else if chroma < MIN_ACCENT_CHROMA {
+        let s = MIN_ACCENT_CHROMA / chroma;
+        (c.a * s, c.b * s)
+    } else {
+        (c.a, c.b)
+    };
+    lab_to_hex(Lab::new(l, a, b))
 }
 
 fn lab_to_hex(c: Lab) -> String {
@@ -2023,5 +2066,14 @@ mod tests {
         assert!(msg.contains("kbd keyboard:"), "{msg}");
         assert!(msg.contains("--zone lightbar-left"), "{msg}");
         assert!(msg.contains("--zone lightbar-right"), "{msg}");
+    }
+
+    #[test]
+    fn kbd_prefers_the_dominant_colour_over_the_accent_fallback() {
+        let mut t = find_predefined("tokyo-night").unwrap();
+        t.dominant = "#abcdef".into();
+        let msg = apply_kbd(&t, true).unwrap();
+        assert!(msg.contains("-c abcdef"), "{msg}");
+        assert!(!msg.contains("-c ff007c"), "{msg}"); // not the fallback accent
     }
 }
