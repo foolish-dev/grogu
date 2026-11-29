@@ -1349,43 +1349,68 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
     ))
 }
 
-/// Drive the ASUS Aura keyboard backlight with a gentle two-colour breathe
-/// between the palette's two leading accents — `theme.blue` (the value
-/// noctalia uses for `mPrimary`) and `theme.purple` (`mSecondary`) — so the
-/// keyboard animates in the theme's colours instead of a flat fill. The Aura
-/// keyboard is single-zone, so this covers the whole deck. Best-effort: if
-/// `asusctl` isn't installed or `asusd` isn't running, return a skip message
-/// instead of failing the apply.
+/// Drive the ASUS Aura LEDs to the palette's primary accent (`theme.blue`, the
+/// value noctalia uses for `mPrimary`) with a `static` single-colour effect.
+///
+/// Targets the keyboard (the default zone) and both lightbar zones
+/// (`lightbar-left`/`lightbar-right`), each independently, so a ROG model with
+/// a front RGB bar (or the Flow Z13's lightbar, where firmware/asusd expose it)
+/// gets the colour too. Most decks are keyboard-only.
+///
+/// `static` specifically: the animated/two-colour effects (breathe, pulse,
+/// comet, …) are `NotSupported` on this keyboard's controller, and the rainbow
+/// effects ignore the palette — `static` is the only one that both works and
+/// follows the theme colour.
+///
+/// Every target is best-effort: a missing `asusctl`, a stopped `asusd`, or a
+/// zone/effect the hardware lacks is a skip, never a failure of the apply. asusd
+/// prints a `NotSupported` message but still exits 0, so that case is detected
+/// from the output text rather than the exit status.
 fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
-    let c1 = theme.blue.trim_start_matches('#');
-    let c2 = theme.purple.trim_start_matches('#');
-    let cmd = format!("asusctl aura effect breathe --colour {c1} --colour2 {c2} --speed low");
-    if dry_run {
-        return Ok(format!("kbd: would run `{cmd}`"));
+    let colour = theme.blue.trim_start_matches('#');
+    // (label, zone-arg); None = the default (keyboard) zone.
+    let targets: [(&str, Option<&str>); 3] = [
+        ("keyboard", None),
+        ("lightbar-left", Some("lightbar-left")),
+        ("lightbar-right", Some("lightbar-right")),
+    ];
+    let lines: Vec<String> = targets
+        .iter()
+        .map(|(label, zone)| aura_static(label, colour, *zone, dry_run))
+        .collect();
+    Ok(lines.join("\n  "))
+}
+
+/// One `asusctl aura effect static` for a single zone, best-effort. Returns a
+/// one-line report; never errors, so one missing zone can't abort the apply.
+fn aura_static(label: &str, colour: &str, zone: Option<&str>, dry_run: bool) -> String {
+    let mut args = vec!["aura", "effect", "static", "-c", colour];
+    if let Some(z) = zone {
+        args.push("--zone");
+        args.push(z);
     }
-    let status = Command::new("asusctl")
-        .args([
-            "aura",
-            "effect",
-            "breathe",
-            "--colour",
-            c1,
-            "--colour2",
-            c2,
-            "--speed",
-            "low",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    match status {
-        Ok(s) if s.success() => Ok(format!("kbd: {cmd}")),
-        Ok(s) => Ok(format!(
-            "kbd: skipped — asusctl exited {s} (is asusd running?)"
-        )),
-        Err(e) => Ok(format!(
-            "kbd: skipped (asusctl not available: {e}) — install asusctl if you want backlight sync"
-        )),
+    if dry_run {
+        return format!("kbd {label}: would run `asusctl {}`", args.join(" "));
+    }
+    match Command::new("asusctl").args(&args).output() {
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if text.to_lowercase().contains("not supported") {
+                format!("kbd {label}: skipped (not supported on this hardware)")
+            } else if out.status.success() {
+                format!("kbd {label}: static {colour}")
+            } else {
+                format!(
+                    "kbd {label}: skipped — asusctl exited {} (is asusd running?)",
+                    out.status
+                )
+            }
+        }
+        Err(e) => format!("kbd {label}: skipped (asusctl not available: {e})"),
     }
 }
 
@@ -1945,18 +1970,18 @@ mod tests {
     }
 
     #[test]
-    fn kbd_breathes_between_the_two_leading_accents() {
+    fn kbd_sets_static_on_the_keyboard_and_both_lightbar_zones() {
         let t = find_predefined("tokyo-night").unwrap();
-        // dry_run never shells out to asusctl — it returns the command string.
+        // dry_run never shells out to asusctl — it returns the command strings.
         let msg = apply_kbd(&t, true).unwrap();
-        assert!(msg.contains("effect breathe"), "{msg}");
+        assert!(msg.contains("effect static"), "{msg}");
         assert!(
-            msg.contains(&format!("--colour {}", t.blue.trim_start_matches('#'))),
+            msg.contains(&format!("-c {}", t.blue.trim_start_matches('#'))),
             "{msg}"
         );
-        assert!(
-            msg.contains(&format!("--colour2 {}", t.purple.trim_start_matches('#'))),
-            "{msg}"
-        );
+        // Keyboard (default zone) plus both lightbar zones are each driven.
+        assert!(msg.contains("kbd keyboard:"), "{msg}");
+        assert!(msg.contains("--zone lightbar-left"), "{msg}");
+        assert!(msg.contains("--zone lightbar-right"), "{msg}");
     }
 }
