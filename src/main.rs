@@ -1349,25 +1349,37 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
     ))
 }
 
-/// Drive the ASUS Aura keyboard backlight to a static colour matching
-/// the current palette's primary accent (`theme.blue`, same value
-/// noctalia uses for `mPrimary`). Best-effort: if `asusctl` isn't
-/// installed or `asusd` isn't running, return a skip message instead
-/// of failing the apply.
+/// Drive the ASUS Aura keyboard backlight with a gentle two-colour breathe
+/// between the palette's two leading accents — `theme.blue` (the value
+/// noctalia uses for `mPrimary`) and `theme.purple` (`mSecondary`) — so the
+/// keyboard animates in the theme's colours instead of a flat fill. The Aura
+/// keyboard is single-zone, so this covers the whole deck. Best-effort: if
+/// `asusctl` isn't installed or `asusd` isn't running, return a skip message
+/// instead of failing the apply.
 fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
-    let raw = theme.blue.trim_start_matches('#');
+    let c1 = theme.blue.trim_start_matches('#');
+    let c2 = theme.purple.trim_start_matches('#');
+    let cmd = format!("asusctl aura effect breathe --colour {c1} --colour2 {c2} --speed low");
     if dry_run {
-        return Ok(format!(
-            "kbd: would run `asusctl aura effect static -c {raw}`"
-        ));
+        return Ok(format!("kbd: would run `{cmd}`"));
     }
     let status = Command::new("asusctl")
-        .args(["aura", "effect", "static", "-c", raw])
+        .args([
+            "aura",
+            "effect",
+            "breathe",
+            "--colour",
+            c1,
+            "--colour2",
+            c2,
+            "--speed",
+            "low",
+        ])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
     match status {
-        Ok(s) if s.success() => Ok(format!("kbd: asusctl aura effect static -c {raw}")),
+        Ok(s) if s.success() => Ok(format!("kbd: {cmd}")),
         Ok(s) => Ok(format!(
             "kbd: skipped — asusctl exited {s} (is asusd running?)"
         )),
@@ -1930,5 +1942,21 @@ mod tests {
         let out = patch_theme_conf(input, &colors);
         assert!(out.contains("mSurface=#aaaaaa\n"));
         assert!(out.contains("mSurfaceVariant=#bbbbbb\n"));
+    }
+
+    #[test]
+    fn kbd_breathes_between_the_two_leading_accents() {
+        let t = find_predefined("tokyo-night").unwrap();
+        // dry_run never shells out to asusctl — it returns the command string.
+        let msg = apply_kbd(&t, true).unwrap();
+        assert!(msg.contains("effect breathe"), "{msg}");
+        assert!(
+            msg.contains(&format!("--colour {}", t.blue.trim_start_matches('#'))),
+            "{msg}"
+        );
+        assert!(
+            msg.contains(&format!("--colour2 {}", t.purple.trim_start_matches('#'))),
+            "{msg}"
+        );
     }
 }
