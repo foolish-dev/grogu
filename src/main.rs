@@ -61,6 +61,12 @@ struct Theme {
     blue: String,
     purple: String,
     cyan: String,
+    /// Supplementary accents with no ANSI slot: `orange` fills the red→yellow
+    /// gap on the hue wheel (~45°), `magenta` the purple→red gap (~330°).
+    /// Consumed by the vim/nvim colorscheme and the `extract` preview; the
+    /// 16-colour terminals keep their fixed ANSI set.
+    orange: String,
+    magenta: String,
     /// ANSI bright accents (colors 9–14). Canonical values where the
     /// upstream theme defines them (Tokyo Night, Dracula); identical to
     /// the normal accents where it doesn't (Catppuccin). In extract
@@ -90,6 +96,8 @@ fn predefined_themes() -> Vec<Theme> {
             blue: "#7aa2f7".into(),
             purple: "#bb9af7".into(),
             cyan: "#7dcfff".into(),
+            orange: "#ff9e64".into(),
+            magenta: "#ff007c".into(),
             bright_red: "#ff899d".into(),
             bright_green: "#9fe044".into(),
             bright_yellow: "#faba4a".into(),
@@ -112,6 +120,8 @@ fn predefined_themes() -> Vec<Theme> {
             blue: "#89b4fa".into(),
             purple: "#cba6f7".into(),
             cyan: "#94e2d5".into(),
+            orange: "#fab387".into(),
+            magenta: "#f5c2e7".into(),
             // Catppuccin's kitty theme keeps bright == normal.
             bright_red: "#f38ba8".into(),
             bright_green: "#a6e3a1".into(),
@@ -135,6 +145,8 @@ fn predefined_themes() -> Vec<Theme> {
             blue: "#8be9fd".into(),
             purple: "#bd93f9".into(),
             cyan: "#8be9fd".into(),
+            orange: "#ffb86c".into(),
+            magenta: "#ff79c6".into(),
             // Brights of the roles as mapped above (blue role = #8be9fd,
             // so its bright is Dracula's bright cyan).
             bright_red: "#ff6e6e".into(),
@@ -898,11 +910,11 @@ hi Title        guifg={purple} gui=bold
 
 " --- syntax ---
 hi Comment      guifg={dim}   gui=italic
-hi Constant     guifg={yellow}
+hi Constant     guifg={orange}
 hi String       guifg={green}
-hi Number       guifg={yellow}
-hi Boolean      guifg={yellow}
-hi Float        guifg={yellow}
+hi Number       guifg={orange}
+hi Boolean      guifg={orange}
+hi Float        guifg={orange}
 hi Identifier   guifg={fg}
 hi Function     guifg={blue}  gui=bold
 hi Statement    guifg={purple}
@@ -921,12 +933,12 @@ hi Type         guifg={cyan}
 hi StorageClass guifg={purple}
 hi Structure    guifg={cyan}
 hi Typedef      guifg={cyan}
-hi Special      guifg={red}
-hi SpecialChar  guifg={red}
-hi Tag          guifg={red}
+hi Special      guifg={magenta}
+hi SpecialChar  guifg={magenta}
+hi Tag          guifg={magenta}
 hi Delimiter    guifg={fg}
 hi SpecialComment guifg={dim} gui=italic
-hi Debug        guifg={red}
+hi Debug        guifg={magenta}
 hi Underlined   guifg={blue}  gui=underline
 hi Error        guifg={red}   guibg=NONE
 hi Todo         guifg={yellow} guibg={bg_hl} gui=bold
@@ -964,6 +976,8 @@ let g:terminal_color_15 = "{fg}"
         bg_hl = theme.bg_hl,
         fg = theme.fg,
         dim = theme.dim,
+        orange = theme.orange,
+        magenta = theme.magenta,
         red = theme.red,
         green = theme.green,
         yellow = theme.yellow,
@@ -1504,11 +1518,13 @@ fn extract_palette(path: &Path) -> Result<Theme> {
     };
 
     let red = pick_accent(&accent_pool, 25.0);
+    let orange = pick_accent(&accent_pool, 45.0);
     let yellow = pick_accent(&accent_pool, 80.0);
     let green = pick_accent(&accent_pool, 130.0);
     let cyan = pick_accent(&accent_pool, 180.0);
     let blue = pick_accent(&accent_pool, 230.0);
     let purple = pick_accent(&accent_pool, 290.0);
+    let magenta = pick_accent(&accent_pool, 330.0);
 
     let black_lab = Lab::new(bg_lab.l * 0.5, bg_lab.a, bg_lab.b);
 
@@ -1527,6 +1543,8 @@ fn extract_palette(path: &Path) -> Result<Theme> {
         blue: lab_to_hex(blue),
         purple: lab_to_hex(purple),
         cyan: lab_to_hex(cyan),
+        orange: lab_to_hex(orange),
+        magenta: lab_to_hex(magenta),
         bright_red: lab_to_hex(brighten(red)),
         bright_green: lab_to_hex(brighten(green)),
         bright_yellow: lab_to_hex(brighten(yellow)),
@@ -1622,6 +1640,8 @@ fn print_theme(t: &Theme) {
     println!("blue      {}", t.blue);
     println!("purple    {}", t.purple);
     println!("cyan      {}", t.cyan);
+    println!("orange    {}", t.orange);
+    println!("magenta   {}", t.magenta);
     println!("br.red    {}", t.bright_red);
     println!("br.green  {}", t.bright_green);
     println!("br.yellow {}", t.bright_yellow);
@@ -1818,6 +1838,29 @@ mod tests {
         let noctalia = noctalia_scheme_variant(&t);
         assert_eq!(noctalia["terminal"]["bright"]["red"], "#ff899d");
         assert_eq!(noctalia["terminal"]["normal"]["red"], "#f7768e");
+    }
+
+    #[test]
+    fn orange_and_magenta_are_distinct_accents_that_reach_vim() {
+        for slug in ["tokyo-night", "catppuccin", "dracula"] {
+            let t = find_predefined(slug).unwrap();
+            assert!(!t.orange.is_empty() && !t.magenta.is_empty(), "{slug}");
+            // Distinct from the neighbours they sit between on the hue wheel,
+            // or they would be pointless extra roles.
+            assert_ne!(t.orange, t.yellow, "{slug} orange vs yellow");
+            assert_ne!(t.orange, t.red, "{slug} orange vs red");
+            assert_ne!(t.magenta, t.purple, "{slug} magenta vs purple");
+            // The vim colorscheme is the consumer — both must appear in it.
+            let vim = vim_colorscheme(&t);
+            assert!(
+                vim.contains(&format!("guifg={}", t.orange)),
+                "{slug} orange in vim"
+            );
+            assert!(
+                vim.contains(&format!("guifg={}", t.magenta)),
+                "{slug} magenta in vim"
+            );
+        }
     }
 
     #[test]
