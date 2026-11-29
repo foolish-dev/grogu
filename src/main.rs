@@ -1450,9 +1450,14 @@ fn wallpaper_from_msg(out: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-const EXTRACT_K: usize = 12;
+const EXTRACT_K: usize = 16;
 const EXTRACT_MAX_ITER: usize = 20;
 const EXTRACT_SAMPLE_DIM: u32 = 256;
+/// Floor on an extracted accent's Lab chroma. Below it, `pick_accent` scales
+/// the colour up (keeping its hue) so accents stay vivid instead of muddy even
+/// when the nearest wallpaper cluster is near-grey. Kept under the blend target
+/// radius (45) so genuinely vivid clusters pass through untouched.
+const MIN_ACCENT_CHROMA: f32 = 30.0;
 
 /// Extract a Theme from a wallpaper image via k-means clustering in
 /// Lab colour space. Role assignment is heuristic; values are clamped
@@ -1600,6 +1605,19 @@ fn pick_accent(pool: &[Lab], target_hue_deg: f32) -> Lab {
     let a = pick.a * (1.0 - blend) + target_a * blend;
     let b = pick.b * (1.0 - blend) + target_b * blend;
     let l = pick.l.clamp(55.0, 75.0);
+    // Never emit a muddy accent: lift the chroma to the floor (preserving the
+    // hue the blend settled on), or — if the result has no hue at all — fall
+    // back to a vivid colour in the target hue's direction.
+    let chroma = (a * a + b * b).sqrt();
+    let (a, b) = if chroma < 1e-3 {
+        let r = target_hue_deg.to_radians();
+        (r.cos() * MIN_ACCENT_CHROMA, r.sin() * MIN_ACCENT_CHROMA)
+    } else if chroma < MIN_ACCENT_CHROMA {
+        let s = MIN_ACCENT_CHROMA / chroma;
+        (a * s, b * s)
+    } else {
+        (a, b)
+    };
     Lab::new(l, a, b)
 }
 
@@ -1872,6 +1890,34 @@ mod tests {
         // Already-bright accents saturate at the cap instead of clipping
         // out of gamut.
         assert_eq!(brighten(Lab::new(80.0, 0.0, 0.0)).l, 87.0);
+    }
+
+    #[test]
+    fn pick_accent_is_never_muddy_and_tracks_the_target_hue() {
+        // A pool of only near-grey clusters: the muddy-wallpaper case.
+        let muddy = [
+            Lab::new(50.0, 2.0, -1.0),
+            Lab::new(40.0, -1.0, 2.0),
+            Lab::new(60.0, 0.0, 0.0),
+        ];
+        for hue in [25.0_f32, 45.0, 130.0, 230.0, 330.0] {
+            let c = pick_accent(&muddy, hue);
+            let chroma = (c.a * c.a + c.b * c.b).sqrt();
+            assert!(
+                chroma >= MIN_ACCENT_CHROMA - 0.5,
+                "hue {hue}: chroma {chroma} is muddy"
+            );
+            assert!(
+                hue_distance(lab_hue_deg(c), hue) < 25.0,
+                "hue {hue}: off target"
+            );
+        }
+        // A vivid cluster at the target hue passes through: still >= floor,
+        // hue preserved, not dragged off.
+        let vivid = [Lab::new(60.0, 40.0, 40.0)]; // hue ~45 deg, chroma ~57
+        let c = pick_accent(&vivid, 45.0);
+        assert!((c.a * c.a + c.b * c.b).sqrt() >= MIN_ACCENT_CHROMA);
+        assert!(hue_distance(lab_hue_deg(c), 45.0) < 20.0);
     }
 
     #[test]
