@@ -1626,9 +1626,8 @@ fn extract_palette(path: &Path) -> Result<Theme> {
 
     let black_lab = Lab::new(bg_lab.l * 0.5, bg_lab.a, bg_lab.b);
 
-    // The most-populous cluster is the wallpaper's dominant colour; made
-    // backlight-bright + vivid, it drives the keyboard (see apply_kbd).
-    // The keyboard colour: the most *saturated* cluster, not the most populous.
+    // The keyboard colour (see apply_kbd): the most *saturated* cluster, not the
+    // most populous.
     // The populous one is usually the background, which is shared across
     // variations of a wallpaper (e.g. the same gruvbox bg under a blue vs
     // orange logo) — so it never changes. The highest-chroma cluster is the
