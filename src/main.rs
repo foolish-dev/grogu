@@ -45,11 +45,13 @@ struct Theme {
     /// True if this palette was extracted from a wallpaper. teleia falls
     /// back to the nearest predefined theme's name in this mode.
     extracted: bool,
-    /// The wallpaper's dominant colour (the most-populous k-means cluster),
-    /// clamped bright + vivid for an LED backlight. Drives the keyboard so it
-    /// tracks the wallpaper rather than the hue-normalised accents (which look
-    /// alike across a shared palette). Empty for predefined themes, where the
-    /// keyboard falls back to the most vivid accent.
+    /// The keyboard colour: the wallpaper's most *saturated* k-means cluster
+    /// (its most vivid real colour), clamped bright + vivid for an LED
+    /// backlight. Chosen over the most-populous cluster — which is usually a
+    /// shared background and so identical across variants of a wallpaper — and
+    /// over the hue-normalised accents, which look alike across a palette.
+    /// Empty for predefined themes, where the keyboard falls back to the most
+    /// vivid accent.
     dominant: String,
     bg: String,
     bg_hl: String,
@@ -1392,12 +1394,13 @@ fn most_vivid_accent(theme: &Theme) -> &str {
 }
 
 /// Drive the ASUS Aura LEDs with a `static` single-colour effect. For an
-/// extracted palette the colour is the wallpaper's `dominant` cluster
-/// (backlight-clamped), so the keyboard tracks the wallpaper; the
-/// hue-normalised accents look alike across a shared palette (e.g. gruvbox),
-/// which is why the fixed blue accent looked like it never changed. Predefined
-/// palettes have no dominant, so they fall back to the most vivid accent
-/// (highest RGB saturation of the eight).
+/// extracted palette the colour is the wallpaper's most saturated cluster
+/// (`Theme.dominant`, backlight-clamped), so the keyboard follows the image's
+/// most vivid real colour and changes between wallpapers — the most-populous
+/// cluster is usually a shared background, and the hue-normalised accents look
+/// alike across a palette, which is why earlier tries looked static. Predefined
+/// palettes have no extracted colour, so they fall back to the most vivid
+/// accent (highest RGB saturation of the eight).
 ///
 /// Targets the keyboard (the default zone) and both lightbar zones
 /// (`lightbar-left`/`lightbar-right`), each independently, so a ROG model with
@@ -1625,10 +1628,21 @@ fn extract_palette(path: &Path) -> Result<Theme> {
 
     // The most-populous cluster is the wallpaper's dominant colour; made
     // backlight-bright + vivid, it drives the keyboard (see apply_kbd).
+    // The keyboard colour: the most *saturated* cluster, not the most populous.
+    // The populous one is usually the background, which is shared across
+    // variations of a wallpaper (e.g. the same gruvbox bg under a blue vs
+    // orange logo) — so it never changes. The highest-chroma cluster is the
+    // image's most vivid real colour (the logo/subject), which actually
+    // distinguishes those wallpapers.
     let dominant = backlight_hex(
         centroids
-            .first()
+            .iter()
             .copied()
+            .max_by(|x, y| {
+                let cx = x.a * x.a + x.b * x.b;
+                let cy = y.a * y.a + y.b * y.b;
+                cx.partial_cmp(&cy).unwrap_or(std::cmp::Ordering::Equal)
+            })
             .unwrap_or_else(|| Lab::new(60.0, 0.0, 0.0)),
     );
 
