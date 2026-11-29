@@ -564,21 +564,33 @@ fn apply_teleia(theme: &Theme, dry_run: bool) -> Result<String> {
     Ok(msg)
 }
 
-/// Serialize the 10 teleia palette fields as a flat JSON object of
-/// lowercase hex strings (`{"bg":"#1a1b26",...}`). teleia's
-/// `set_custom_palette_from_json` parses exactly this shape.
+/// Serialize the palette as a flat JSON object of lowercase hex strings
+/// (`{"bg":"#1a1b26",...}`). teleia's `set_custom_palette_from_json` requires
+/// the ten core keys and reads the ten extended ones (orange, magenta,
+/// light_fg, black, and the six brights) when present, falling back to a core
+/// colour for any it's missing — so grogu ships all twenty.
 fn teleia_palette_json(t: &Theme) -> String {
     serde_json::json!({
-        "bg":     t.bg,
-        "bg_hl":  t.bg_hl,
-        "fg":     t.fg,
-        "dim":    t.dim,
-        "red":    t.red,
-        "green":  t.green,
-        "yellow": t.yellow,
-        "blue":   t.blue,
-        "purple": t.purple,
-        "cyan":   t.cyan,
+        "bg":            t.bg,
+        "bg_hl":         t.bg_hl,
+        "fg":            t.fg,
+        "dim":           t.dim,
+        "red":           t.red,
+        "green":         t.green,
+        "yellow":        t.yellow,
+        "blue":          t.blue,
+        "purple":        t.purple,
+        "cyan":          t.cyan,
+        "orange":        t.orange,
+        "magenta":       t.magenta,
+        "light_fg":      t.light_fg,
+        "black":         t.black,
+        "bright_red":    t.bright_red,
+        "bright_green":  t.bright_green,
+        "bright_yellow": t.bright_yellow,
+        "bright_blue":   t.bright_blue,
+        "bright_purple": t.bright_purple,
+        "bright_cyan":   t.bright_cyan,
     })
     .to_string()
 }
@@ -2009,6 +2021,46 @@ mod tests {
                 "{slug} magenta in vim"
             );
         }
+    }
+
+    #[test]
+    fn teleia_palette_json_ships_the_full_extended_palette() {
+        let t = find_predefined("tokyo-night").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&teleia_palette_json(&t)).unwrap();
+        // The ten core keys teleia requires, plus the ten extended ones it reads
+        // when present — grogu must ship all twenty so teleia's palette is full.
+        for key in [
+            "bg",
+            "bg_hl",
+            "fg",
+            "dim",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "purple",
+            "cyan",
+            "orange",
+            "magenta",
+            "light_fg",
+            "black",
+            "bright_red",
+            "bright_green",
+            "bright_yellow",
+            "bright_blue",
+            "bright_purple",
+            "bright_cyan",
+        ] {
+            assert!(
+                v.get(key).and_then(|x| x.as_str()).is_some(),
+                "teleia_palette_json missing key {key}"
+            );
+        }
+        // The extended values carry the theme's own colours, not a default.
+        assert_eq!(v["orange"], t.orange);
+        assert_eq!(v["magenta"], t.magenta);
+        assert_eq!(v["black"], t.black);
+        assert_eq!(v["bright_blue"], t.bright_blue);
     }
 
     #[test]
