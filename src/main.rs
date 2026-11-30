@@ -1600,15 +1600,18 @@ fn extract_palette(path: &Path) -> Result<Theme> {
 
     // Pin a usable bg/fg even if the wallpaper is uniformly light or
     // dark — terminals need contrast.
-    let bg_lab = clamp_lightness(by_l[0], 6.0, 16.0);
+    let bg_lab = clamp_lightness(by_l[0], 6.0, 14.0);
     let bg_hl_lab = clamp_lightness(by_l.get(1).copied().unwrap_or(by_l[0]), 18.0, 28.0);
-    let fg_lab = clamp_lightness(*by_l.last().unwrap(), 78.0, 92.0);
+    // fg/light_fg floors raised for crisper text contrast against the dark bg:
+    // the lightest cluster often sits near the old 78 floor, leaving text a
+    // muted grey, so pin it brighter (84+) for punch without going harsh white.
+    let fg_lab = clamp_lightness(*by_l.last().unwrap(), 84.0, 95.0);
     let light_fg_lab = clamp_lightness(
         by_l.get(by_l.len().saturating_sub(2))
             .copied()
             .unwrap_or(fg_lab),
-        65.0,
-        82.0,
+        71.0,
+        87.0,
     );
     let dim_lab = by_l
         .get(by_l.len() / 4)
