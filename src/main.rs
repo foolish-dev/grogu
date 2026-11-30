@@ -309,7 +309,12 @@ fn main() -> Result<()> {
                 None => {
                     let slug = match theme {
                         Some(t) => t,
-                        None => read_teleia_theme()?.unwrap_or_else(|| "tokyo-night".to_string()),
+                        // teleia's own theme may be the palette-driven "grogu"
+                        // (not a predefined source to extract from) — fall back
+                        // to tokyo-night for the structure then.
+                        None => read_teleia_theme()?
+                            .filter(|s| find_predefined(s).is_some())
+                            .unwrap_or_else(|| "tokyo-night".to_string()),
                     };
                     let t = find_predefined(&slug).ok_or_else(|| {
                         anyhow!(
@@ -502,14 +507,14 @@ fn apply_teleia(theme: &Theme, dry_run: bool) -> Result<String> {
             path.display()
         ));
     }
-    // teleia's three bundled themes (tokyo-night/catppuccin/dracula) are
-    // the fallback. For extracted palettes we ALSO write the precise
-    // hex palette to `prefs.grogu_palette` — teleia v0.2+ picks that up
-    // on SIGUSR1 and paints with the wallpaper-extracted colours. For
-    // predefined-mode runs we clear the pref (empty string) so teleia
-    // reverts to the named theme on next signal.
+    // For an extracted (wallpaper) palette we write the precise hex palette to
+    // `prefs.grogu_palette` AND point teleia at its palette-driven "grogu" theme
+    // (teleia 0.2.1+), so the whole UI follows the wallpaper rather than just the
+    // nearest bundled theme. Predefined-mode runs keep the named slug and clear
+    // the palette (empty string) so teleia reverts to that bundled theme on the
+    // next signal.
     let teleia_slug = if theme.extracted {
-        nearest_predefined(theme)
+        "grogu".to_string()
     } else {
         theme.slug.clone()
     };
@@ -593,40 +598,6 @@ fn teleia_palette_json(t: &Theme) -> String {
         "bright_cyan":   t.bright_cyan,
     })
     .to_string()
-}
-
-/// Pick the predefined theme whose `bg` + `purple` come closest to an
-/// extracted palette's, by squared distance in sRGB. Good enough for
-/// teleia's three-option set — Tokyo Night, Catppuccin and Dracula are
-/// distinct in accent hue, so the nearest match looks coherent.
-fn nearest_predefined(theme: &Theme) -> String {
-    let target_bg = hex_to_rgb_or_zero(&theme.bg);
-    let target_purple = hex_to_rgb_or_zero(&theme.purple);
-    predefined_themes()
-        .into_iter()
-        .min_by_key(|p| {
-            let p_bg = hex_to_rgb_or_zero(&p.bg);
-            let p_purple = hex_to_rgb_or_zero(&p.purple);
-            sq_dist(p_bg, target_bg) + sq_dist(p_purple, target_purple)
-        })
-        .map(|t| t.slug)
-        .unwrap_or_else(|| "tokyo-night".into())
-}
-
-fn hex_to_rgb_or_zero(hex: &str) -> [i32; 3] {
-    let s = hex.trim_start_matches('#');
-    if s.len() != 6 {
-        return [0, 0, 0];
-    }
-    let parse = |a, b| i32::from_str_radix(&s[a..b], 16).unwrap_or(0);
-    [parse(0, 2), parse(2, 4), parse(4, 6)]
-}
-
-fn sq_dist(a: [i32; 3], b: [i32; 3]) -> i64 {
-    let dr = (a[0] - b[0]) as i64;
-    let dg = (a[1] - b[1]) as i64;
-    let db = (a[2] - b[2]) as i64;
-    dr * dr + dg * dg + db * db
 }
 
 // -------- noctalia v5: the Grogu palette --------
