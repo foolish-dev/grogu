@@ -232,6 +232,18 @@ enum Cmd {
         /// Skip the keyboard backlight (asusctl aura) sync.
         #[arg(long)]
         no_kbd: bool,
+        /// Skip starship (recolours the prompt into ~/.cache/grogu/starship.toml).
+        #[arg(long)]
+        no_starship: bool,
+        /// Skip fuzzel (recolours the launcher into ~/.cache/grogu/fuzzel.ini).
+        #[arg(long)]
+        no_fuzzel: bool,
+        /// Skip lazygit (theme overlay at ~/.cache/grogu/lazygit.yml).
+        #[arg(long)]
+        no_lazygit: bool,
+        /// Skip bat/delta (the grogu.tmTheme syntax theme + cache rebuild).
+        #[arg(long)]
+        no_bat: bool,
         /// After writing every target, also live-reload running apps:
         /// SIGUSR1 to kitty + teleia, and `tmux source-file` for any
         /// running tmux server. Designed for Noctalia's
@@ -299,6 +311,10 @@ fn main() -> Result<()> {
             no_zsh,
             no_sddm,
             no_kbd,
+            no_starship,
+            no_fuzzel,
+            no_lazygit,
+            no_bat,
             reload,
             light,
             dry_run,
@@ -368,6 +384,18 @@ fn main() -> Result<()> {
             }
             if !no_kbd {
                 println!("  {}", apply_kbd(&theme, dry_run)?);
+            }
+            if !no_starship {
+                println!("  {}", apply_starship(&theme, dry_run)?);
+            }
+            if !no_fuzzel {
+                println!("  {}", apply_fuzzel(&theme, dry_run)?);
+            }
+            if !no_lazygit {
+                println!("  {}", apply_lazygit(&theme, dry_run)?);
+            }
+            if !no_bat {
+                println!("  {}", apply_bat(&theme, dry_run)?);
             }
             if reload && !dry_run {
                 for line in reload_live_apps() {
@@ -1295,6 +1323,221 @@ export FZF_DEFAULT_OPTS=\"${{FZF_DEFAULT_OPTS}} \\
     )
 }
 
+// -------- "native redirect" targets: apps with no include of their own --------
+// grogu renders these to ~/.cache/grogu/ and the shell / launcher points each
+// app at the rendered file (STARSHIP_CONFIG, `fuzzel --config`, LG_CONFIG_FILE).
+// The tracked configs stay valid and are the pre-grogu fallback.
+
+fn grogu_cache_dir() -> Result<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .ok_or_else(|| anyhow!("neither XDG_CACHE_HOME nor HOME is set"))?;
+    Ok(base.join("grogu"))
+}
+
+/// Replace the twelve recognised palette hexes in `src` with the live theme's
+/// values, leaving every other byte — layout, keys, and the neutral in-between
+/// shades that have no palette slot — untouched. Two passes via NUL
+/// placeholders so a live value that happens to equal another source hex can't
+/// chain. The tracked configs carry the torch palette as their committed
+/// fallback, so on the torch this is a no-op and on any other wallpaper it
+/// repaints exactly the roles grogu owns. Matches lowercase `rrggbb` with or
+/// without a leading `#` (fuzzel writes `rrggbbaa`), so the alpha suffix rides
+/// along untouched.
+fn recolor_from_palette(src: &str, theme: &Theme) -> String {
+    let map: [(&str, &str); 12] = [
+        ("151314", theme.bg.as_str()),
+        ("322a2c", theme.bg_hl.as_str()),
+        ("0e0a0b", theme.black.as_str()),
+        ("434148", theme.dim.as_str()),
+        ("d2d1d3", theme.fg.as_str()),
+        ("f73743", theme.orange.as_str()),
+        ("cf6262", theme.red.as_str()),
+        ("918444", theme.green.as_str()),
+        ("bb7238", theme.yellow.as_str()),
+        ("5d8f67", theme.cyan.as_str()),
+        ("7e85c0", theme.purple.as_str()),
+        ("df9155", theme.bright_yellow.as_str()),
+    ];
+    let mut s = src.to_string();
+    for (i, (from, _)) in map.iter().enumerate() {
+        s = s.replace(from, &format!("\u{0}{i}\u{0}"));
+    }
+    for (i, (_, to)) in map.iter().enumerate() {
+        s = s.replace(&format!("\u{0}{i}\u{0}"), to.trim_start_matches('#'));
+    }
+    s
+}
+
+fn render_recolor(
+    label: &str,
+    src: &Path,
+    out: &Path,
+    theme: &Theme,
+    dry_run: bool,
+) -> Result<String> {
+    if !src.exists() {
+        return Ok(format!(
+            "{label}: skipped (no {} to recolour)",
+            src.display()
+        ));
+    }
+    let body = fs::read_to_string(src).with_context(|| format!("read {}", src.display()))?;
+    let painted = recolor_from_palette(&body, theme);
+    if dry_run {
+        return Ok(format!(
+            "{label}: would recolour {} -> {} ({} bytes)",
+            src.display(),
+            out.display(),
+            painted.len()
+        ));
+    }
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
+    }
+    atomic_write(out, painted.as_bytes())?;
+    Ok(format!("{label}: recoloured -> {}", out.display()))
+}
+
+fn apply_starship(theme: &Theme, dry_run: bool) -> Result<String> {
+    let src = xdg_config()?.join("starship.toml");
+    let out = grogu_cache_dir()?.join("starship.toml");
+    render_recolor("starship", &src, &out, theme, dry_run)
+}
+
+fn apply_fuzzel(theme: &Theme, dry_run: bool) -> Result<String> {
+    let src = xdg_config()?.join("fuzzel/fuzzel.ini");
+    let out = grogu_cache_dir()?.join("fuzzel.ini");
+    render_recolor("fuzzel", &src, &out, theme, dry_run)
+}
+
+/// lazygit merges every file in `LG_CONFIG_FILE` left-to-right, so grogu writes
+/// a theme-only overlay and ~/.zshrc appends it after the tracked config.yml.
+fn apply_lazygit(theme: &Theme, dry_run: bool) -> Result<String> {
+    let out = grogu_cache_dir()?.join("lazygit.yml");
+    let body = format!(
+        "# grogu — generated. lazygit merges this over config.yml via LG_CONFIG_FILE.
+gui:
+  theme:
+    activeBorderColor: [\"{orange}\", bold]
+    inactiveBorderColor: [\"{dim}\"]
+    optionsTextColor: [\"{orange}\"]
+    selectedLineBgColor: [\"{bg_hl}\"]
+    cherryPickedCommitBgColor: [\"{bg_hl}\"]
+    cherryPickedCommitFgColor: [\"{fg}\"]
+    unstagedChangesColor: [\"{red}\"]
+    defaultFgColor: [\"{fg}\"]
+    searchingActiveBorderColor: [\"{yellow}\"]
+",
+        orange = theme.orange,
+        dim = theme.dim,
+        bg_hl = theme.bg_hl,
+        fg = theme.fg,
+        red = theme.red,
+        yellow = theme.yellow,
+    );
+    if dry_run {
+        return Ok(format!(
+            "lazygit: would write {} bytes to {}",
+            body.len(),
+            out.display()
+        ));
+    }
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
+    }
+    atomic_write(&out, body.as_bytes())?;
+    Ok(format!(
+        "lazygit: wrote {} bytes to {}",
+        body.len(),
+        out.display()
+    ))
+}
+
+fn bat_theme_path() -> Result<PathBuf> {
+    Ok(xdg_config()?.join("bat/themes/grogu.tmTheme"))
+}
+
+/// A base16-style TextMate theme painted from the palette — bat (the `cat`
+/// alias) and delta read it once `.gitconfig` names `grogu`. Rebuilding bat's
+/// cache is slow (~1s), so only do it when the generated theme actually
+/// changed: on a torch re-apply the body is identical and the rebuild is
+/// skipped.
+fn apply_bat(theme: &Theme, dry_run: bool) -> Result<String> {
+    let path = bat_theme_path()?;
+    let body = bat_tmtheme(theme);
+    if dry_run {
+        return Ok(format!(
+            "bat: would write {} bytes to {} (+ bat cache --build if changed)",
+            body.len(),
+            path.display()
+        ));
+    }
+    let unchanged = fs::read_to_string(&path)
+        .map(|cur| cur == body)
+        .unwrap_or(false);
+    if unchanged {
+        return Ok(format!("bat: unchanged ({})", path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
+    }
+    atomic_write(&path, body.as_bytes())?;
+    let rebuilt = match Command::new("bat").args(["cache", "--build"]).output() {
+        Ok(o) if o.status.success() => "cache rebuilt",
+        Ok(_) => "cache rebuild failed (delta keeps the old theme)",
+        Err(_) => "bat not found (theme written, cache not rebuilt)",
+    };
+    Ok(format!("bat: wrote {} — {rebuilt}", path.display()))
+}
+
+fn bat_tmtheme(theme: &Theme) -> String {
+    // base16 role mapping so it reads right for any wallpaper: red variables/
+    // tags, orange numbers/constants, yellow types, green strings, cyan
+    // support/regex, blue functions, purple keywords, dim comments.
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>name</key>
+	<string>grogu</string>
+	<key>settings</key>
+	<array>
+		<dict><key>settings</key><dict>
+			<key>background</key><string>{bg}</string>
+			<key>foreground</key><string>{fg}</string>
+			<key>caret</key><string>{fg}</string>
+			<key>selection</key><string>{bg_hl}</string>
+			<key>lineHighlight</key><string>{bg_hl}</string>
+		</dict></dict>
+		<dict><key>scope</key><string>comment, punctuation.definition.comment</string><key>settings</key><dict><key>foreground</key><string>{dim}</string></dict></dict>
+		<dict><key>scope</key><string>string, markup.inserted, markup.quote</string><key>settings</key><dict><key>foreground</key><string>{green}</string></dict></dict>
+		<dict><key>scope</key><string>constant.numeric, constant.language, constant.character, markup.link</string><key>settings</key><dict><key>foreground</key><string>{orange}</string></dict></dict>
+		<dict><key>scope</key><string>entity.name.type, entity.name.class, support.type, support.class, markup.bold</string><key>settings</key><dict><key>foreground</key><string>{yellow}</string></dict></dict>
+		<dict><key>scope</key><string>variable, variable.parameter, entity.name.tag, markup.deleted</string><key>settings</key><dict><key>foreground</key><string>{red}</string></dict></dict>
+		<dict><key>scope</key><string>support.function, string.regexp, constant.character.escape</string><key>settings</key><dict><key>foreground</key><string>{cyan}</string></dict></dict>
+		<dict><key>scope</key><string>entity.name.function, support.function.builtin, meta.function-call entity.name.function</string><key>settings</key><dict><key>foreground</key><string>{blue}</string></dict></dict>
+		<dict><key>scope</key><string>keyword, storage, storage.type, keyword.control, keyword.operator</string><key>settings</key><dict><key>foreground</key><string>{purple}</string></dict></dict>
+	</array>
+</dict>
+</plist>
+"##,
+        bg = theme.bg,
+        fg = theme.fg,
+        bg_hl = theme.bg_hl,
+        dim = theme.dim,
+        green = theme.green,
+        orange = theme.orange,
+        yellow = theme.yellow,
+        red = theme.red,
+        cyan = theme.cyan,
+        blue = theme.blue,
+        purple = theme.purple,
+    )
+}
+
 /// Sync the SDDM noctalia greeter to the current theme: copy the
 /// wallpaper into `Assets/background.png` (mirrors the desktop) AND
 /// patch the `m*` color keys in `theme.conf` (re-skins the login
@@ -1915,6 +2158,33 @@ fn reload_tmux() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recolor_swaps_only_the_recognised_palette_hexes() {
+        let t = find_predefined("tokyo-night").unwrap();
+        // starship-style (#rrggbb) + fuzzel-style (bare rrggbbaa), plus an
+        // in-between shade with no palette slot that must survive untouched.
+        let src = "bg=#151314 accent=#f73743 mid=#7a2d33\nfz=151314bb bd=f73743cc\n";
+        let out = recolor_from_palette(src, &t);
+        let bg = t.bg.trim_start_matches('#');
+        let accent = t.orange.trim_start_matches('#');
+        assert!(out.contains(&format!("bg=#{bg}")), "bg not swapped: {out}");
+        assert!(out.contains(&format!("accent=#{accent}")), "accent: {out}");
+        assert!(out.contains(&format!("fz={bg}bb")), "alpha lost: {out}");
+        assert!(out.contains(&format!("bd={accent}cc")), "alpha lost: {out}");
+        assert!(out.contains("mid=#7a2d33"), "unrecognised shade changed: {out}");
+        // tokyo-night is not the torch, so something actually changed.
+        assert_ne!(out, src);
+    }
+
+    #[test]
+    fn bat_tmtheme_is_palette_driven_and_well_formed() {
+        let t = find_predefined("tokyo-night").unwrap();
+        let x = bat_tmtheme(&t);
+        assert!(x.starts_with("<?xml"));
+        assert!(x.contains(&t.bg) && x.contains(&t.purple) && x.contains(&t.green));
+        assert_eq!(x.matches("<dict>").count(), x.matches("</dict>").count());
+    }
 
     #[test]
     fn patch_theme_conf_replaces_known_keys_and_preserves_rest() {
