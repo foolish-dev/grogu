@@ -15,8 +15,8 @@
 //! - **vim / neovim** — emits a colorscheme to `~/.vim/colors/grogu.vim`
 //!   and / or `~/.config/nvim/colors/grogu.vim`, whichever directory
 //!   exists. Activate with `:colorscheme grogu`.
-//! - **kitty / ghostty / tmux** — terminal palette fragments under
-//!   `~/.config/{kitty,ghostty/themes,tmux}/grogu.*`.
+//! - **kitty / ghostty / tmux / zsh** — terminal palette fragments under
+//!   `~/.config/{kitty,ghostty/themes,tmux,zsh}/grogu.*`.
 //! - **SDDM greeter** — copies the wallpaper into the noctalia
 //!   greeter's `Assets/background.png` (when `--extract` is set) and
 //!   patches the `m*` colour keys in `theme.conf` so the login screen
@@ -223,6 +223,9 @@ enum Cmd {
         /// Skip tmux.
         #[arg(long)]
         no_tmux: bool,
+        /// Skip zsh (the fzf palette export).
+        #[arg(long)]
+        no_zsh: bool,
         /// Skip the SDDM greeter background sync.
         #[arg(long)]
         no_sddm: bool,
@@ -279,6 +282,7 @@ fn main() -> Result<()> {
             println!("kitty conf        : {}", kitty_path()?.display());
             println!("ghostty theme     : {}", ghostty_path()?.display());
             println!("tmux fragment     : {}", tmux_path()?.display());
+            println!("zsh fragment      : {}", zsh_path()?.display());
             println!("sddm greeter bg   : {}", sddm_greeter_bg_path().display());
             println!("sddm greeter conf : {}", sddm_greeter_conf_path().display());
         }
@@ -292,6 +296,7 @@ fn main() -> Result<()> {
             no_kitty,
             no_ghostty,
             no_tmux,
+            no_zsh,
             no_sddm,
             no_kbd,
             reload,
@@ -352,6 +357,9 @@ fn main() -> Result<()> {
             }
             if !no_tmux {
                 println!("  {}", apply_tmux(&theme, dry_run)?);
+            }
+            if !no_zsh {
+                println!("  {}", apply_zsh(&theme, dry_run)?);
             }
             if !no_sddm {
                 for line in apply_sddm_greeter(&theme, wallpaper.as_deref(), dry_run)? {
@@ -450,6 +458,10 @@ fn ghostty_path() -> Result<PathBuf> {
 
 fn tmux_path() -> Result<PathBuf> {
     Ok(xdg_config()?.join("tmux/grogu.conf"))
+}
+
+fn zsh_path() -> Result<PathBuf> {
+    Ok(xdg_config()?.join("zsh/grogu.zsh"))
 }
 
 fn sddm_greeter_bg_path() -> PathBuf {
@@ -1181,9 +1193,9 @@ fn tmux_conf(theme: &Theme) -> String {
 
 # Core panes / messages / mode
 set -g pane-border-style          \"fg={dim}\"
-set -g pane-active-border-style   \"fg={blue}\"
-set -g message-style              \"bg={bg_hl},fg={blue},bold\"
-set -g message-command-style      \"bg={bg_hl},fg={blue}\"
+set -g pane-active-border-style   \"fg={orange}\"
+set -g message-style              \"bg={bg_hl},fg={orange},bold\"
+set -g message-command-style      \"bg={bg_hl},fg={orange}\"
 setw -g mode-style                \"bg={bg_hl},fg={fg},bold\"
 set -g popup-border-style         \"fg={dim}\"
 
@@ -1192,8 +1204,8 @@ set -g status-style \"bg=default,fg={fg}\"
 
 # Status-left: session badge (red when prefix is held) + whoami
 set -g status-left \"\\
-#[bg=#{{?client_prefix,{red},{blue}}},fg={bg},bold]  #S \\
-#[bg={bg_hl},fg=#{{?client_prefix,{red},{blue}}}]\\
+#[bg=#{{?client_prefix,{red},{orange}}},fg={bg},bold]  #S \\
+#[bg={bg_hl},fg=#{{?client_prefix,{red},{orange}}}]\\
 #[bg={bg_hl},fg={light_fg}] #(whoami) \\
 #[bg=default,fg={bg_hl}] \"
 
@@ -1205,9 +1217,9 @@ set -g status-right \"\\
 #[bg={black},fg={purple}]  #(~/.config/tmux/scripts/mem.sh) \\
 #[bg={bg_hl},fg={black}]\\
 #[bg={bg_hl},fg={cyan}]  #(cat /proc/loadavg | cut -d' ' -f1) \\
-#[bg={blue},fg={bg_hl}]\\
-#[bg={blue},fg={bg},bold]  %H:%M \\
-#[bg={purple},fg={blue}]\\
+#[bg={orange},fg={bg_hl}]\\
+#[bg={orange},fg={bg},bold]  %H:%M \\
+#[bg={purple},fg={orange}]\\
 #[bg={purple},fg={bg},bold] %d-%b \"
 
 # Window tabs
@@ -1218,7 +1230,7 @@ setw -g window-status-format \"\\
 
 setw -g window-status-current-format \"\\
 #[fg=default,bg={bg_hl}]\\
-#[fg={blue},bg={bg_hl},bold] #I  #W#{{?window_zoomed_flag, ,}} \\
+#[fg={orange},bg={bg_hl},bold] #I  #W#{{?window_zoomed_flag, ,}} \\
 #[fg={bg_hl},bg=default]\"
 ",
         slug = theme.slug,
@@ -1230,9 +1242,56 @@ setw -g window-status-current-format \"\\
         light_fg = theme.light_fg,
         red = theme.red,
         green = theme.green,
-        blue = theme.blue,
+        orange = theme.orange,
         purple = theme.purple,
         cyan = theme.cyan,
+    )
+}
+
+// -------- zsh: source-able fzf colour export --------
+
+fn apply_zsh(theme: &Theme, dry_run: bool) -> Result<String> {
+    let path = zsh_path()?;
+    let body = zsh_conf(theme);
+    if dry_run {
+        return Ok(format!(
+            "zsh: would write {} bytes to {}",
+            body.len(),
+            path.display()
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
+    }
+    atomic_write(&path, body.as_bytes())?;
+    Ok(format!(
+        "zsh: wrote {} bytes to {}",
+        body.len(),
+        path.display()
+    ))
+}
+
+/// fzf reads FZF_DEFAULT_OPTS; later `--color` flags win per key, so we append
+/// the palette after ~/.zshrc's own opts rather than owning the whole var.
+fn zsh_conf(theme: &Theme) -> String {
+    format!(
+        "# grogu — generated. Source LAST from ~/.zshrc so it wins:
+#     [[ -f ~/.config/zsh/grogu.zsh ]] && source ~/.config/zsh/grogu.zsh
+export FZF_DEFAULT_OPTS=\"${{FZF_DEFAULT_OPTS}} \\
+  --color=bg+:{bg_hl},bg:{bg},fg:{fg},fg+:{fg} \\
+  --color=hl:{orange},hl+:{cyan},info:{green},marker:{red} \\
+  --color=prompt:{orange},spinner:{purple},pointer:{purple},header:{orange} \\
+  --color=border:{dim},label:{fg},query:{fg}\"
+",
+        bg = theme.bg,
+        bg_hl = theme.bg_hl,
+        fg = theme.fg,
+        orange = theme.orange,
+        cyan = theme.cyan,
+        green = theme.green,
+        red = theme.red,
+        purple = theme.purple,
+        dim = theme.dim,
     )
 }
 
