@@ -2296,7 +2296,7 @@ mod tests {
     fn recolor_logo_shifts_hue_to_the_dominant() {
         let mut t = find_predefined("tokyo-night").unwrap();
         t.dominant = "#2fbf4f".into(); // a green target
-        // a crimson glyph, then the glyph char and a reset
+                                       // a crimson glyph, then the glyph char and a reset
         let out = recolor_logo("\u{1b}[38;2;247;55;67m\u{2840}\u{1b}[0m", &t);
         let seg = out.strip_prefix("\u{1b}[38;2;").expect("prefix kept");
         let nums = &seg[..seg.find('m').expect("has m")];
