@@ -244,6 +244,9 @@ enum Cmd {
         /// Skip bat/delta (the grogu.tmTheme syntax theme + cache rebuild).
         #[arg(long)]
         no_bat: bool,
+        /// Skip fastfetch (recolour the torch logo to the wallpaper's hue).
+        #[arg(long)]
+        no_fastfetch: bool,
         /// After writing every target, also live-reload running apps:
         /// SIGUSR1 to kitty + teleia, and `tmux source-file` for any
         /// running tmux server. Designed for Noctalia's
@@ -315,6 +318,7 @@ fn main() -> Result<()> {
             no_fuzzel,
             no_lazygit,
             no_bat,
+            no_fastfetch,
             reload,
             light,
             dry_run,
@@ -396,6 +400,9 @@ fn main() -> Result<()> {
             }
             if !no_bat {
                 println!("  {}", apply_bat(&theme, dry_run)?);
+            }
+            if !no_fastfetch {
+                println!("  {}", apply_fastfetch(&theme, dry_run)?);
             }
             if reload && !dry_run {
                 for line in reload_live_apps() {
@@ -1538,6 +1545,102 @@ fn bat_tmtheme(theme: &Theme) -> String {
     )
 }
 
+fn apply_fastfetch(theme: &Theme, dry_run: bool) -> Result<String> {
+    let src = xdg_config()?.join("fastfetch/thanatos-torch-braille.txt");
+    if !src.exists() {
+        return Ok(format!(
+            "fastfetch: skipped (no {} to recolour)",
+            src.display()
+        ));
+    }
+    let out = xdg_config()?.join("fastfetch/grogu-logo.txt");
+    let body = fs::read_to_string(&src).with_context(|| format!("read {}", src.display()))?;
+    let painted = recolor_logo(&body, theme);
+    if dry_run {
+        return Ok(format!(
+            "fastfetch: would recolour the torch logo -> {} ({} bytes)",
+            out.display(),
+            painted.len()
+        ));
+    }
+    if let Some(p) = out.parent() {
+        fs::create_dir_all(p).with_context(|| format!("mkdir {}", p.display()))?;
+    }
+    atomic_write(&out, painted.as_bytes())?;
+    Ok(format!(
+        "fastfetch: recoloured the torch logo -> {}",
+        out.display()
+    ))
+}
+
+/// Recolour fastfetch's braille torch to the wallpaper's vivid hue: every
+/// `ESC[38;2;r;g;bm` glyph keeps its Lab lightness and chroma but takes the hue
+/// of `theme.dominant` (the colour the keyboard backlight uses too), so the
+/// torch tracks the wallpaper instead of staying a fixed crimson.
+fn recolor_logo(src: &str, theme: &Theme) -> String {
+    let target = if theme.dominant.is_empty() {
+        theme.orange.as_str()
+    } else {
+        theme.dominant.as_str()
+    };
+    let (ua, ub) = {
+        let lab = hex_to_lab(target);
+        let c = (lab.a * lab.a + lab.b * lab.b).sqrt();
+        if c < 1e-3 {
+            (1.0, 0.0)
+        } else {
+            (lab.a / c, lab.b / c)
+        }
+    };
+    const MARK: &str = "\u{1b}[38;2;";
+    let mut out = String::with_capacity(src.len());
+    let mut rest = src;
+    while let Some(i) = rest.find(MARK) {
+        out.push_str(&rest[..i]);
+        out.push_str(MARK);
+        rest = &rest[i + MARK.len()..];
+        if let Some(m) = rest.find('m') {
+            let nums: Vec<&str> = rest[..m].split(';').collect();
+            if let [r, g, b] = nums.as_slice() {
+                if let (Ok(r), Ok(g), Ok(b)) = (r.parse::<u8>(), g.parse::<u8>(), b.parse::<u8>()) {
+                    let lab: Lab = Srgb::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
+                        .into_color();
+                    let chroma = (lab.a * lab.a + lab.b * lab.b).sqrt();
+                    let (nr, ng, nb) = lab_to_rgb255(Lab::new(lab.l, chroma * ua, chroma * ub));
+                    out.push_str(&format!("{nr};{ng};{nb}"));
+                } else {
+                    out.push_str(&rest[..m]);
+                }
+            } else {
+                out.push_str(&rest[..m]);
+            }
+            out.push('m');
+            rest = &rest[m + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn hex_to_lab(hex: &str) -> Lab {
+    let h = hex.trim_start_matches('#');
+    if h.len() >= 6 {
+        let v = |a: usize, b: usize| u8::from_str_radix(&h[a..b], 16).unwrap_or(0) as f32 / 255.0;
+        Srgb::new(v(0, 2), v(2, 4), v(4, 6)).into_color()
+    } else {
+        Lab::new(60.0, 40.0, 20.0)
+    }
+}
+
+fn lab_to_rgb255(c: Lab) -> (u8, u8, u8) {
+    let rgb: Srgb = Srgb::from_color(c);
+    (
+        (rgb.red.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgb.green.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgb.blue.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
 /// Sync the SDDM noctalia greeter to the current theme: copy the
 /// wallpaper into `Assets/background.png` (mirrors the desktop) AND
 /// patch the `m*` color keys in `theme.conf` (re-skins the login
@@ -2187,6 +2290,21 @@ mod tests {
         assert!(x.starts_with("<?xml"));
         assert!(x.contains(&t.bg) && x.contains(&t.purple) && x.contains(&t.green));
         assert_eq!(x.matches("<dict>").count(), x.matches("</dict>").count());
+    }
+
+    #[test]
+    fn recolor_logo_shifts_hue_to_the_dominant() {
+        let mut t = find_predefined("tokyo-night").unwrap();
+        t.dominant = "#2fbf4f".into(); // a green target
+        // a crimson glyph, then the glyph char and a reset
+        let out = recolor_logo("\u{1b}[38;2;247;55;67m\u{2840}\u{1b}[0m", &t);
+        let seg = out.strip_prefix("\u{1b}[38;2;").expect("prefix kept");
+        let nums = &seg[..seg.find('m').expect("has m")];
+        let p: Vec<u8> = nums.split(';').map(|x| x.parse().unwrap()).collect();
+        assert_eq!(p.len(), 3);
+        assert!(p[1] > p[0] && p[1] > p[2], "not green-dominant: {nums}");
+        // the glyph and the reset ride through untouched
+        assert!(out.contains("m\u{2840}\u{1b}[0m"), "{out:?}");
     }
 
     #[test]
