@@ -2172,7 +2172,10 @@ mod tests {
         assert!(out.contains(&format!("accent=#{accent}")), "accent: {out}");
         assert!(out.contains(&format!("fz={bg}bb")), "alpha lost: {out}");
         assert!(out.contains(&format!("bd={accent}cc")), "alpha lost: {out}");
-        assert!(out.contains("mid=#7a2d33"), "unrecognised shade changed: {out}");
+        assert!(
+            out.contains("mid=#7a2d33"),
+            "unrecognised shade changed: {out}"
+        );
         // tokyo-night is not the torch, so something actually changed.
         assert_ne!(out, src);
     }
