@@ -247,6 +247,12 @@ enum Cmd {
         /// Skip fastfetch (recolour the torch logo to the wallpaper's hue).
         #[arg(long)]
         no_fastfetch: bool,
+        /// Run ONLY these targets, by the same names as --no-* (noctalia, niri,
+        /// teleia, vim, kitty, ghostty, tmux, zsh, sddm, kbd, starship, fuzzel,
+        /// lazygit, bat, fastfetch). Repeatable; when set it is a whitelist and every
+        /// --no-* is moot. e.g. `--only sddm` rethemes just the login screen.
+        #[arg(long, value_name = "TARGET")]
+        only: Vec<String>,
         /// After writing every target, also live-reload running apps:
         /// SIGUSR1 to kitty + teleia, and `tmux source-file` for any
         /// running tmux server. Designed for Noctalia's
@@ -271,6 +277,38 @@ enum Cmd {
         /// Wallpaper image path. Defaults to Noctalia's current wallpaper.
         path: Option<String>,
     },
+}
+
+/// Every target `apply` can write, in dispatch order. The source of truth for
+/// `--only`: its validation list and the skip flags derived from it.
+const TARGETS: [&str; 15] = [
+    "noctalia",
+    "niri",
+    "teleia",
+    "vim",
+    "kitty",
+    "ghostty",
+    "tmux",
+    "zsh",
+    "sddm",
+    "kbd",
+    "starship",
+    "fuzzel",
+    "lazygit",
+    "bat",
+    "fastfetch",
+];
+
+/// Whether `target` is skipped this run. With no `--only` it is the target's
+/// own `--no-*`. With `--only` set it is a whitelist: everything not named is
+/// skipped and the `--no-*` flags are moot — so `--only sddm` rethemes just the
+/// login screen.
+fn skip_target(only: &[String], target: &str, no_flag: bool) -> bool {
+    if only.is_empty() {
+        no_flag
+    } else {
+        !only.iter().any(|o| o == target)
+    }
 }
 
 fn main() -> Result<()> {
@@ -319,10 +357,34 @@ fn main() -> Result<()> {
             no_lazygit,
             no_bat,
             no_fastfetch,
+            only,
             reload,
             light,
             dry_run,
         } => {
+            if let Some(bad) = only.iter().find(|t| !TARGETS.contains(&t.as_str())) {
+                return Err(anyhow!(
+                    "unknown --only target '{bad}' — known: {}",
+                    TARGETS.join(", ")
+                ));
+            }
+            // --only is a whitelist: re-derive each skip flag so the dispatch
+            // below is untouched and --only cleanly overrides any --no-*.
+            let no_noctalia = skip_target(&only, "noctalia", no_noctalia);
+            let no_niri = skip_target(&only, "niri", no_niri);
+            let no_teleia = skip_target(&only, "teleia", no_teleia);
+            let no_vim = skip_target(&only, "vim", no_vim);
+            let no_kitty = skip_target(&only, "kitty", no_kitty);
+            let no_ghostty = skip_target(&only, "ghostty", no_ghostty);
+            let no_tmux = skip_target(&only, "tmux", no_tmux);
+            let no_zsh = skip_target(&only, "zsh", no_zsh);
+            let no_sddm = skip_target(&only, "sddm", no_sddm);
+            let no_kbd = skip_target(&only, "kbd", no_kbd);
+            let no_starship = skip_target(&only, "starship", no_starship);
+            let no_fuzzel = skip_target(&only, "fuzzel", no_fuzzel);
+            let no_lazygit = skip_target(&only, "lazygit", no_lazygit);
+            let no_bat = skip_target(&only, "bat", no_bat);
+            let no_fastfetch = skip_target(&only, "fastfetch", no_fastfetch);
             let (theme, wallpaper) = match extract {
                 Some(p) => {
                     let path = if p.is_empty() { None } else { Some(p.as_str()) };
@@ -2261,6 +2323,42 @@ fn reload_tmux() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_is_a_whitelist_that_overrides_the_no_flags() {
+        let only = vec!["sddm".to_string()];
+        // the named target runs even when its own --no-* said skip
+        assert!(!skip_target(&only, "sddm", true));
+        // everything else is skipped even though its --no-* said run
+        assert!(skip_target(&only, "noctalia", false));
+        assert!(skip_target(&only, "fastfetch", false));
+    }
+
+    #[test]
+    fn without_only_the_no_flag_decides() {
+        assert!(skip_target(&[], "sddm", true), "no --only: --no-sddm skips");
+        assert!(
+            !skip_target(&[], "sddm", false),
+            "no --only, no --no-sddm: runs"
+        );
+    }
+
+    #[test]
+    fn only_multiple_targets_all_run() {
+        let only = vec!["sddm".to_string(), "fastfetch".to_string()];
+        assert!(!skip_target(&only, "sddm", false));
+        assert!(!skip_target(&only, "fastfetch", false));
+        assert!(skip_target(&only, "niri", false));
+    }
+
+    #[test]
+    fn target_names_are_stable_and_complete() {
+        // --only validates against TARGETS and its help lists the same names;
+        // this pins the count so a new apply_* target isn't forgotten here.
+        assert_eq!(TARGETS.len(), 15);
+        assert!(TARGETS.contains(&"sddm"));
+        assert!(TARGETS.contains(&"bat"));
+    }
 
     #[test]
     fn recolor_swaps_only_the_recognised_palette_hexes() {
