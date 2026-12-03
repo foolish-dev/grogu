@@ -978,7 +978,7 @@ fn apply_niri(theme: &Theme, dry_run: bool) -> Result<String> {
 layout {{
     focus-ring {{
         width 2
-        active-color  "{blue}"
+        active-color  "{accent}"
         inactive-color "{dim}"
     }}
 }}
@@ -997,7 +997,8 @@ window-rule {{
 }}
 "#,
         slug = theme.slug,
-        blue = theme.blue,
+        // The UI accent, so the ring matches the Noctalia bar and the keyboard.
+        accent = theme.accent,
         dim = theme.dim,
         purple = theme.purple,
     );
