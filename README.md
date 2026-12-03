@@ -37,6 +37,7 @@ grogu apply --theme catppuccin
 grogu apply --color '#3b82f6'    # fixed palette, pinned to any accent colour
 grogu apply --no-vim --dry-run   # see what would change without touching files
 grogu apply --no-kitty --no-ghostty  # skip the terminals
+grogu apply --only sddm          # run just the named targets (repeatable)
 grogu apply --reload             # also live-reload kitty, teleia and tmux
 
 # v2: derive the whole palette from the current wallpaper
@@ -44,6 +45,12 @@ grogu apply --extract                              # asks the running Noctalia f
 grogu apply --extract /path/to/wallpaper.jpg       # explicit path
 grogu extract /path/to/wallpaper.jpg               # preview without writing
 ```
+
+Every target has a `--no-<target>` flag to skip it, and `--only <target>`
+runs nothing but the targets named (repeat it for several; it overrides any
+`--no-*`). The names are `noctalia`, `niri`, `teleia`, `vim`, `kitty`,
+`ghostty`, `tmux`, `zsh`, `sddm`, `kbd`, `starship`, `fuzzel`, `lazygit`,
+`bat`, `fastfetch` and `btop`.
 
 ## v2: wallpaper extraction (pywal-style)
 
