@@ -1908,8 +1908,8 @@ fn apply_fastfetch(theme: &Theme, dry_run: bool) -> Result<String> {
 
 /// Recolour fastfetch's braille torch to the wallpaper's vivid hue: every
 /// `ESC[38;2;r;g;bm` glyph keeps its Lab lightness and chroma but takes the hue
-/// of `theme.dominant` (the colour the keyboard backlight uses too), so the
-/// torch tracks the wallpaper instead of staying a fixed crimson.
+/// of `theme.dominant` (the wallpaper's most vivid colour), so the torch tracks
+/// the wallpaper instead of staying a fixed crimson.
 fn recolor_logo(src: &str, theme: &Theme) -> String {
     let target = if theme.dominant.is_empty() {
         theme.orange.as_str()
@@ -2091,39 +2091,9 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
     ))
 }
 
-/// RGB saturation (max channel − min channel) of a `#rrggbb` hex, 0 for a
-/// malformed or non-ASCII value. Guards ASCII so the byte slices can't land
-/// mid-codepoint on a 6-byte multibyte string.
-fn rgb_saturation(hex: &str) -> u16 {
-    let s = hex.trim_start_matches('#');
-    if s.len() != 6 || !s.is_ascii() {
-        return 0;
-    }
-    let ch = |a: usize, b: usize| u16::from_str_radix(&s[a..b], 16).unwrap_or(0);
-    let (r, g, b) = (ch(0, 2), ch(2, 4), ch(4, 6));
-    r.max(g).max(b) - r.min(g).min(b)
-}
-
 /// The most saturated of the eight chromatic accents, as a `#`-stripped hex.
 /// Backlight-friendly (the accents are already clamped to a readable
 /// lightness) and tracks the wallpaper's dominant colour.
-fn most_vivid_accent(theme: &Theme) -> &str {
-    [
-        &theme.red,
-        &theme.orange,
-        &theme.yellow,
-        &theme.green,
-        &theme.cyan,
-        &theme.blue,
-        &theme.purple,
-        &theme.magenta,
-    ]
-    .into_iter()
-    .max_by_key(|hex| rgb_saturation(hex))
-    .map(|hex| hex.trim_start_matches('#'))
-    .unwrap_or("")
-}
-
 /// Drive the ASUS Aura LEDs with a `static` single-colour effect. For an
 /// extracted palette the colour is the wallpaper's most saturated cluster
 /// (`Theme.dominant`, backlight-clamped), so the keyboard follows the image's
@@ -2148,13 +2118,10 @@ fn most_vivid_accent(theme: &Theme) -> &str {
 /// prints a `NotSupported` message but still exits 0, so that case is detected
 /// from the output text rather than the exit status.
 fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
-    // Extracted themes carry the wallpaper's dominant colour; predefined ones
-    // don't, so fall back to the most vivid accent there.
-    let colour = if theme.dominant.is_empty() {
-        most_vivid_accent(theme)
-    } else {
-        theme.dominant.trim_start_matches('#')
-    };
+    // The keyboard backlight tracks the UI accent (the Noctalia bar's primary),
+    // so the LED matches the on-screen accent colour whatever drives it — a
+    // wallpaper-extracted accent, a predefined theme's, or a --color seed.
+    let colour = theme.accent.trim_start_matches('#');
     // (label, zone-arg); None = the default (keyboard) zone.
     let targets: [(&str, Option<&str>); 3] = [
         ("keyboard", None),
@@ -3011,13 +2978,10 @@ mod tests {
         // dry_run never shells out to asusctl — it returns the command strings.
         let msg = apply_kbd(&t, true).unwrap();
         assert!(msg.contains("effect static"), "{msg}");
-        assert!(
-            msg.contains(&format!("-c {}", most_vivid_accent(&t))),
-            "{msg}"
-        );
-        // Tokyo Night's most-saturated accent is magenta (#ff007c), not the
-        // blue it used to hardcode.
-        assert_eq!(most_vivid_accent(&t), "ff007c");
+        // The LED takes the UI accent, so it matches the Noctalia bar. Tokyo
+        // Night's accent is its blue (#7aa2f7).
+        assert_eq!(t.accent, "#7aa2f7");
+        assert!(msg.contains("-c 7aa2f7"), "{msg}");
         // Keyboard (default zone) plus both lightbar zones are each driven.
         assert!(msg.contains("kbd keyboard:"), "{msg}");
         assert!(msg.contains("--zone lightbar-left"), "{msg}");
@@ -3025,11 +2989,16 @@ mod tests {
     }
 
     #[test]
-    fn kbd_prefers_the_dominant_colour_over_the_accent_fallback() {
+    fn kbd_tracks_the_accent_not_the_wallpaper_dominant() {
+        // An extracted theme carries a dominant (the wallpaper's most vivid
+        // region) — the keyboard must ignore it and follow the accent instead.
         let mut t = find_predefined("tokyo-night").unwrap();
         t.dominant = "#abcdef".into();
         let msg = apply_kbd(&t, true).unwrap();
-        assert!(msg.contains("-c abcdef"), "{msg}");
-        assert!(!msg.contains("-c ff007c"), "{msg}"); // not the fallback accent
+        assert!(
+            msg.contains(&format!("-c {}", t.accent.trim_start_matches('#'))),
+            "{msg}"
+        );
+        assert!(!msg.contains("-c abcdef"), "{msg}"); // not the dominant
     }
 }
