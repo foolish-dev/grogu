@@ -1005,7 +1005,7 @@ fn apply_hypr(theme: &Theme, dry_run: bool) -> Result<String> {
 -- Source: grogu theme `{slug}`.
 --
 -- Load it once from ~/.config/hypr/hyprland.lua, after your own hl.config:
---     pcall(dofile, os.getenv("HOME") .. "/.config/hypr/grogu.lua")
+--     pcall(require, "grogu")
 -- Re-run `grogu apply` to repaint; a running Hyprland is updated at once.
 
 {statement}
