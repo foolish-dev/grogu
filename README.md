@@ -46,14 +46,14 @@ wallpaper itself instead of reading a predefined theme. The pipeline:
 
 1. Load the image (PNG / JPEG / WebP / BMP via the `image` crate).
 2. Resample to 256×256 for speed.
-3. Convert to CIE Lab and run k-means clustering (k=12, three seeds,
+3. Convert to CIE Lab and run k-means clustering (k=16, three seeds,
    keep the lowest within-cluster variance).
 4. Sort centroids by lightness; pin `bg` to the darkest cluster
    (clamped to L∈[6,16] so terminals stay readable on light wallpapers)
    and `fg` to the lightest (clamped to L∈[78,92]).
-5. For each accent slot (red, yellow, green, cyan, blue, purple), pick
-   the cluster closest to the canonical hue (25°, 80°, 130°, 180°,
-   230°, 290°), then pull its chroma toward the target hue when the
+5. For each accent slot (red, orange, yellow, green, cyan, blue, purple,
+   magenta), pick the cluster closest to the canonical hue (25°, 45°, 80°,
+   130°, 180°, 230°, 290°, 330°), then pull its chroma toward the target hue when the
    wallpaper doesn't have that colour — otherwise monochromatic
    wallpapers would collapse half the accents into one shade.
 6. Derive the bright accents (ANSI 9–14) from the normal ones by
