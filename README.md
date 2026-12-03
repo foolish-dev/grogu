@@ -16,8 +16,9 @@ desktop in one shot:
 | **keyboard backlight** | `asusctl aura effect static -c <primary accent>` on ASUS Aura keyboards. Skips when `asusctl`/`asusd` is unavailable. |
 
 Four themes ship: `tokyo-night`, `catppuccin`, `dracula`, and `thanatos`
-(a fixed dark crimson). Or extract a palette directly from the current
-wallpaper (see "v2: wallpaper extraction" below).
+(a fixed dark crimson). Pin any accent colour with `--color <hex>` (the
+thanatos dark base, re-accented). Or extract a palette directly from the
+current wallpaper (see "v2: wallpaper extraction" below).
 
 ```sh
 cargo install --path .
@@ -26,6 +27,7 @@ grogu list                       # tokyo-night / catppuccin / dracula / thanatos
 grogu paths                      # everywhere grogu reads or writes
 grogu apply                      # defaults to teleia's stored theme pref
 grogu apply --theme catppuccin
+grogu apply --color '#3b82f6'    # fixed palette, pinned to any accent colour
 grogu apply --no-vim --dry-run   # see what would change without touching files
 grogu apply --no-kitty --no-ghostty  # skip the terminals
 grogu apply --reload             # also live-reload kitty, teleia and tmux

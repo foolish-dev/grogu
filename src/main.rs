@@ -212,6 +212,32 @@ fn predefined_themes() -> Vec<Theme> {
     ]
 }
 
+/// Normalise a user colour to `#rrggbb` lowercase, erroring on anything else.
+fn parse_hex_color(s: &str) -> Result<String> {
+    let h = s.trim().trim_start_matches('#').to_ascii_lowercase();
+    if h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(format!("#{h}"))
+    } else {
+        Err(anyhow!(
+            "--color expects a 6-digit hex like '#b01624' or 'b01624', got '{s}'"
+        ))
+    }
+}
+
+/// A fixed theme accented with an arbitrary colour: the `thanatos` dark base and
+/// its readable ANSI palette, with the UI accent (Noctalia primary, the SDDM
+/// greeter) and the keyboard colour set to `hex`. `extracted` is set so teleia
+/// receives the full palette — there is no bundled theme by this name.
+fn theme_from_color(hex: &str) -> Result<Theme> {
+    let accent = parse_hex_color(hex)?;
+    let mut t = find_predefined("thanatos").expect("the thanatos theme is built in");
+    t.slug = "color".into();
+    t.extracted = true;
+    t.dominant = accent.clone();
+    t.accent = accent;
+    Ok(t)
+}
+
 fn find_predefined(slug: &str) -> Option<Theme> {
     predefined_themes().into_iter().find(|t| t.slug == slug)
 }
@@ -244,6 +270,17 @@ enum Cmd {
         /// Honours $GROGU_WALLPAPER.
         #[arg(long, value_name = "PATH", num_args = 0..=1, default_missing_value = "")]
         extract: Option<String>,
+        /// Pin every target to a fixed palette accented with this colour
+        /// (`#rrggbb` or `rrggbb`): the thanatos dark base re-accented, so the
+        /// Noctalia bar, SDDM greeter and keyboard take your colour while the
+        /// terminals stay readable. Overrides --theme and --extract.
+        #[arg(
+            long,
+            value_name = "HEX",
+            conflicts_with = "extract",
+            conflicts_with = "theme"
+        )]
+        color: Option<String>,
         /// Skip Noctalia.
         #[arg(long)]
         no_noctalia: bool,
@@ -384,6 +421,7 @@ fn main() -> Result<()> {
         Cmd::Apply {
             theme,
             extract,
+            color,
             no_noctalia,
             no_niri,
             no_teleia,
@@ -427,35 +465,41 @@ fn main() -> Result<()> {
             let no_lazygit = skip_target(&only, "lazygit", no_lazygit);
             let no_bat = skip_target(&only, "bat", no_bat);
             let no_fastfetch = skip_target(&only, "fastfetch", no_fastfetch);
-            let (theme, wallpaper) = match extract {
-                Some(p) => {
-                    let path = if p.is_empty() { None } else { Some(p.as_str()) };
-                    let wallpaper = resolve_wallpaper(path)?;
-                    println!("extracting palette from: {}", wallpaper.display());
-                    let t = extract_palette(&wallpaper)?;
-                    (t, Some(wallpaper))
-                }
-                None => {
-                    let slug = match theme {
-                        Some(t) => t,
-                        // teleia's own theme may be the palette-driven "grogu"
-                        // (not a predefined source to extract from) — fall back
-                        // to tokyo-night for the structure then.
-                        None => read_teleia_theme()?
-                            .filter(|s| find_predefined(s).is_some())
-                            .unwrap_or_else(|| "tokyo-night".to_string()),
-                    };
-                    let t = find_predefined(&slug).ok_or_else(|| {
-                        anyhow!(
-                            "unknown theme '{slug}' — known: {}",
-                            predefined_themes()
-                                .iter()
-                                .map(|t| t.slug.clone())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                    })?;
-                    (t, None)
+            let (theme, wallpaper) = if let Some(hex) = color {
+                // A fixed palette accented with an arbitrary colour. clap
+                // already rejects combining it with --extract or --theme.
+                (theme_from_color(&hex)?, None)
+            } else {
+                match extract {
+                    Some(p) => {
+                        let path = if p.is_empty() { None } else { Some(p.as_str()) };
+                        let wallpaper = resolve_wallpaper(path)?;
+                        println!("extracting palette from: {}", wallpaper.display());
+                        let t = extract_palette(&wallpaper)?;
+                        (t, Some(wallpaper))
+                    }
+                    None => {
+                        let slug = match theme {
+                            Some(t) => t,
+                            // teleia's own theme may be the palette-driven "grogu"
+                            // (not a predefined source to extract from) — fall back
+                            // to tokyo-night for the structure then.
+                            None => read_teleia_theme()?
+                                .filter(|s| find_predefined(s).is_some())
+                                .unwrap_or_else(|| "tokyo-night".to_string()),
+                        };
+                        let t = find_predefined(&slug).ok_or_else(|| {
+                            anyhow!(
+                                "unknown theme '{slug}' — known: {}",
+                                predefined_themes()
+                                    .iter()
+                                    .map(|t| t.slug.clone())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        })?;
+                        (t, None)
+                    }
                 }
             };
             println!("theme: {}", theme.slug);
@@ -2802,6 +2846,34 @@ mod tests {
         let noctalia = noctalia_scheme_variant(&th);
         assert_eq!(noctalia["mPrimary"], "#b01624");
         assert_eq!(noctalia["terminal"]["normal"]["blue"], th.blue);
+    }
+
+    #[test]
+    fn color_mode_pins_an_arbitrary_accent_on_the_readable_base() {
+        // Accepts with or without '#', any case; rejects the rest.
+        assert_eq!(parse_hex_color("#B01624").unwrap(), "#b01624");
+        assert_eq!(parse_hex_color("3b82f6").unwrap(), "#3b82f6");
+        assert!(parse_hex_color("#xyz").is_err());
+        assert!(parse_hex_color("fff").is_err());
+        assert!(parse_hex_color("#b01624ff").is_err());
+
+        let t = theme_from_color("3b82f6").unwrap();
+        // The seed drives the UI accent and the keyboard...
+        assert_eq!(t.accent, "#3b82f6");
+        assert_eq!(t.dominant, "#3b82f6");
+        assert_eq!(noctalia_scheme_variant(&t)["mPrimary"], "#3b82f6");
+        // ...while the ANSI palette stays the readable thanatos base, so
+        // terminals are not recoloured by the seed.
+        let base = find_predefined("thanatos").unwrap();
+        assert_eq!(t.red, base.red);
+        assert_eq!(t.green, base.green);
+        assert_eq!(t.blue, base.blue);
+        assert_eq!(
+            noctalia_scheme_variant(&t)["terminal"]["normal"]["blue"],
+            base.blue
+        );
+        // extracted ⇒ teleia gets the full palette, not a bogus theme name.
+        assert!(t.extracted);
     }
 
     #[test]
