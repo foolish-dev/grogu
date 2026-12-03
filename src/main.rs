@@ -1908,8 +1908,8 @@ fn apply_fastfetch(theme: &Theme, dry_run: bool) -> Result<String> {
 
 /// Recolour fastfetch's braille torch to the wallpaper's vivid hue: every
 /// `ESC[38;2;r;g;bm` glyph keeps its Lab lightness and chroma but takes the hue
-/// of `theme.dominant` (the wallpaper's most vivid colour), so the torch tracks
-/// the wallpaper instead of staying a fixed crimson.
+/// of `theme.dominant` (the wallpaper's main colour by area), so the torch
+/// tracks the wallpaper instead of staying a fixed crimson.
 fn recolor_logo(src: &str, theme: &Theme) -> String {
     let target = if theme.dominant.is_empty() {
         theme.orange.as_str()
@@ -2118,10 +2118,15 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
 /// prints a `NotSupported` message but still exits 0, so that case is detected
 /// from the output text rather than the exit status.
 fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
-    // The keyboard backlight tracks the UI accent (the Noctalia bar's primary),
-    // so the LED matches the on-screen accent colour whatever drives it — a
-    // wallpaper-extracted accent, a predefined theme's, or a --color seed.
-    let colour = theme.accent.trim_start_matches('#');
+    // Extracted themes carry the wallpaper's main colour by area (theme.dominant,
+    // backlight-clamped) — so the keyboard matches the wallpaper's own colour.
+    // Predefined themes and --color have no wallpaper, so fall back to the UI
+    // accent (the thanatos crimson, or the --color seed).
+    let colour = if theme.dominant.is_empty() {
+        theme.accent.trim_start_matches('#')
+    } else {
+        theme.dominant.trim_start_matches('#')
+    };
     // (label, zone-arg); None = the default (keyboard) zone.
     let targets: [(&str, Option<&str>); 3] = [
         ("keyboard", None),
@@ -2249,6 +2254,34 @@ const EXTRACT_SAMPLE_DIM: u32 = 256;
 /// when the nearest wallpaper cluster is near-grey. Kept under the blend target
 /// radius (45) so genuinely vivid clusters pass through untouched.
 const MIN_ACCENT_CHROMA: f32 = 30.0;
+/// Floor on a cluster's Lab chroma for it to count as the wallpaper's "main
+/// colour by area" (the keyboard backlight). Clusters below it are near-grey
+/// or near-black — a dark background or shadow — and are skipped so the LED
+/// takes the most prominent *coloured* region instead.
+const MAIN_COLOUR_MIN_CHROMA: f32 = 15.0;
+
+/// The wallpaper's main colour by area: the most populous cluster whose Lab
+/// chroma clears `MAIN_COLOUR_MIN_CHROMA` (so a grey/black background is
+/// skipped), falling back to the most saturated cluster, then a neutral grey,
+/// for an essentially colourless image. `clusters` is (area fraction, Lab);
+/// order does not matter.
+fn main_colour_by_area(clusters: &[(f32, Lab)]) -> Lab {
+    let chroma2 = |c: &Lab| c.a * c.a + c.b * c.b;
+    let mut by_area: Vec<(f32, Lab)> = clusters.to_vec();
+    by_area.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    by_area
+        .iter()
+        .map(|&(_, c)| c)
+        .find(|c| chroma2(c).sqrt() >= MAIN_COLOUR_MIN_CHROMA)
+        .or_else(|| {
+            clusters.iter().map(|&(_, c)| c).max_by(|x, y| {
+                chroma2(x)
+                    .partial_cmp(&chroma2(y))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+        })
+        .unwrap_or_else(|| Lab::new(60.0, 0.0, 0.0))
+}
 
 /// Extract a Theme from a wallpaper image via k-means clustering in
 /// Lab colour space. Role assignment is heuristic; values are clamped
@@ -2276,10 +2309,8 @@ fn extract_palette(path: &Path) -> Result<Theme> {
         });
     }
     let run = best.ok_or_else(|| anyhow!("k-means returned no result"))?;
-    let centroids: Vec<Lab> = Lab::sort_indexed_colors(&run.centroids, &run.indices)
-        .into_iter()
-        .map(|c| c.centroid)
-        .collect();
+    let sorted = Lab::sort_indexed_colors(&run.centroids, &run.indices);
+    let centroids: Vec<Lab> = sorted.iter().map(|c| c.centroid).collect();
 
     let mut by_l = centroids.clone();
     by_l.sort_by(|a, b| a.l.partial_cmp(&b.l).unwrap_or(std::cmp::Ordering::Equal));
@@ -2327,24 +2358,13 @@ fn extract_palette(path: &Path) -> Result<Theme> {
 
     let black_lab = Lab::new(bg_lab.l * 0.5, bg_lab.a, bg_lab.b);
 
-    // The keyboard colour (see apply_kbd): the most *saturated* cluster, not the
-    // most populous.
-    // The populous one is usually the background, which is shared across
-    // variations of a wallpaper (e.g. the same gruvbox bg under a blue vs
-    // orange logo) — so it never changes. The highest-chroma cluster is the
-    // image's most vivid real colour (the logo/subject), which actually
-    // distinguishes those wallpapers.
-    let dominant = backlight_hex(
-        centroids
-            .iter()
-            .copied()
-            .max_by(|x, y| {
-                let cx = x.a * x.a + x.b * x.b;
-                let cy = y.a * y.a + y.b * y.b;
-                cx.partial_cmp(&cy).unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap_or_else(|| Lab::new(60.0, 0.0, 0.0)),
-    );
+    // The keyboard colour (see apply_kbd): the wallpaper's MAIN colour by area —
+    // the most populous cluster — but skipping near-neutral (grey/black)
+    // clusters so a dark background can't win, and so wallpapers that share a
+    // grey background still differ by their own colour. Falls back to the most
+    // saturated cluster if the image is essentially colourless.
+    let by_area: Vec<(f32, Lab)> = sorted.iter().map(|c| (c.percentage, c.centroid)).collect();
+    let dominant = backlight_hex(main_colour_by_area(&by_area));
 
     let t = Theme {
         slug: "grogu-extracted".into(),
@@ -2989,16 +3009,47 @@ mod tests {
     }
 
     #[test]
-    fn kbd_tracks_the_accent_not_the_wallpaper_dominant() {
-        // An extracted theme carries a dominant (the wallpaper's most vivid
-        // region) — the keyboard must ignore it and follow the accent instead.
-        let mut t = find_predefined("tokyo-night").unwrap();
-        t.dominant = "#abcdef".into();
-        let msg = apply_kbd(&t, true).unwrap();
+    fn kbd_uses_the_wallpaper_main_colour_else_the_accent() {
+        // Predefined theme: no wallpaper (dominant empty) → use the UI accent.
+        let t = find_predefined("tokyo-night").unwrap();
+        let accent = t.accent.trim_start_matches('#').to_string();
         assert!(
-            msg.contains(&format!("-c {}", t.accent.trim_start_matches('#'))),
-            "{msg}"
+            apply_kbd(&t, true)
+                .unwrap()
+                .contains(&format!("-c {accent}")),
+            "predefined should use the accent"
         );
-        assert!(!msg.contains("-c abcdef"), "{msg}"); // not the dominant
+        // Extracted theme: carries the wallpaper's main colour by area → use it.
+        let mut e = find_predefined("tokyo-night").unwrap();
+        e.dominant = "#2fbf4f".into();
+        let msg = apply_kbd(&e, true).unwrap();
+        assert!(msg.contains("-c 2fbf4f"), "{msg}");
+        assert!(!msg.contains(&format!("-c {accent}")), "{msg}");
+    }
+
+    #[test]
+    fn main_colour_by_area_skips_neutral_backgrounds() {
+        // A big dark-grey background + a smaller vivid green: the green wins
+        // because the grey is below the chroma floor, even though it covers more.
+        let grey = Lab::new(12.0, 1.0, -1.0);
+        let green = Lab::new(60.0, -45.0, 40.0);
+        let got = main_colour_by_area(&[(0.8, grey), (0.2, green)]);
+        assert_eq!((got.a, got.b), (green.a, green.b), "should pick the green");
+        // Two colourful clusters: the more populous one wins.
+        let blue = Lab::new(50.0, 10.0, -50.0);
+        let got = main_colour_by_area(&[(0.3, green), (0.7, blue)]);
+        assert_eq!(
+            (got.a, got.b),
+            (blue.a, blue.b),
+            "most populous colour wins"
+        );
+        // Essentially colourless image: fall back to the most saturated cluster.
+        let near_grey = Lab::new(40.0, 3.0, 2.0);
+        let got = main_colour_by_area(&[(0.9, grey), (0.1, near_grey)]);
+        assert_eq!(
+            (got.a, got.b),
+            (near_grey.a, near_grey.b),
+            "fallback = most saturated"
+        );
     }
 }
