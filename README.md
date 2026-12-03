@@ -19,7 +19,7 @@ desktop in one shot:
 | **[bat](https://github.com/sharkdp/bat) / [delta](https://github.com/dandavison/delta)** | writes `~/.config/bat/themes/grogu.tmTheme` and rebuilds bat's cache when the theme changed. Name `grogu` as the theme in bat and delta. |
 | **[fastfetch](https://github.com/fastfetch-cli/fastfetch)** logo | recolours `~/.config/fastfetch/thanatos-torch-braille.txt` into `grogu-logo.txt` beside it. Skips when that source logo is absent. |
 | **SDDM greeter** | with `--extract`, copies the wallpaper into the noctalia SDDM theme's `Assets/background.png` and patches the `m*` colour keys in its `theme.conf`, so the login screen mirrors the desktop. Skips quietly when the theme isn't installed, or when the files are read-only — a deliberately locked/pinned login screen is left untouched (no "fix the permissions" nag). |
-| **keyboard backlight** | `asusctl aura effect static` on ASUS Aura keyboards. In extract mode the LED takes the wallpaper's **main colour by area** (brightened for the keys); for a predefined or `--color` theme it takes the theme's accent. Skips when `asusctl`/`asusd` is unavailable. |
+| **keyboard backlight** | `asusctl aura effect static` on ASUS Aura keyboards. The Flow Z13's lightbar takes the same colour through `z13ctl`, where that is installed. In extract mode the LED takes the wallpaper's **main colour by area** (brightened for the keys); for a predefined or `--color` theme it takes the theme's accent. Skips when `asusctl`/`asusd` is unavailable. |
 | **[btop](https://github.com/aristocratos/btop)** | writes `~/.config/btop/themes/grogu.theme` (surfaces, boxes and the meter/graph gradients) and selects it in `btop.conf` if present. |
 
 Four themes ship: `tokyo-night`, `catppuccin`, `dracula`, and `thanatos`

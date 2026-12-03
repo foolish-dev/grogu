@@ -2292,11 +2292,35 @@ fn apply_kbd(theme: &Theme, dry_run: bool) -> Result<String> {
         ("lightbar-left", Some("lightbar-left")),
         ("lightbar-right", Some("lightbar-right")),
     ];
-    let lines: Vec<String> = targets
+    let mut lines: Vec<String> = targets
         .iter()
         .map(|(label, zone)| aura_static(label, colour, *zone, dry_run))
         .collect();
+    lines.push(z13ctl_lightbar(colour, dry_run));
     Ok(lines.join("\n  "))
+}
+
+/// The Flow Z13's lightbar through `z13ctl`, best-effort. asusd reports that
+/// bar's zones as not supported (2025 GZ302), while z13ctl drives it directly,
+/// so both are tried and whichever the machine has takes the colour.
+fn z13ctl_lightbar(colour: &str, dry_run: bool) -> String {
+    let args = [
+        "--device", "lightbar", "apply", "--mode", "static", "--color", colour,
+    ];
+    if dry_run {
+        return format!("kbd lightbar: would run `z13ctl {}`", args.join(" "));
+    }
+    match Command::new("z13ctl").args(args).output() {
+        Ok(out) if out.status.success() => format!("kbd lightbar: static {colour} (z13ctl)"),
+        Ok(out) => format!(
+            "kbd lightbar: skipped — z13ctl: {}",
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .next()
+                .unwrap_or("failed")
+        ),
+        Err(_) => "kbd lightbar: skipped (z13ctl not installed)".to_string(),
+    }
 }
 
 /// One `asusctl aura effect static` for a single zone, best-effort. Returns a
@@ -3194,6 +3218,11 @@ mod tests {
         assert!(msg.contains("kbd keyboard:"), "{msg}");
         assert!(msg.contains("--zone lightbar-left"), "{msg}");
         assert!(msg.contains("--zone lightbar-right"), "{msg}");
+        // And the Flow Z13's lightbar, which only z13ctl reaches.
+        assert!(
+            msg.contains("z13ctl --device lightbar apply --mode static --color 7aa2f7"),
+            "{msg}"
+        );
     }
 
     #[test]
