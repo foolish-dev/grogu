@@ -326,9 +326,12 @@ enum Cmd {
         /// Skip fastfetch (recolour the torch logo to the wallpaper's hue).
         #[arg(long)]
         no_fastfetch: bool,
+        /// Skip btop (theme at ~/.config/btop/themes/grogu.theme).
+        #[arg(long)]
+        no_btop: bool,
         /// Run ONLY these targets, by the same names as --no-* (noctalia, niri,
         /// teleia, vim, kitty, ghostty, tmux, zsh, sddm, kbd, starship, fuzzel,
-        /// lazygit, bat, fastfetch). Repeatable; when set it is a whitelist and every
+        /// lazygit, bat, fastfetch, btop). Repeatable; when set it is a whitelist and every
         /// --no-* is moot. e.g. `--only sddm` rethemes just the login screen.
         #[arg(long, value_name = "TARGET")]
         only: Vec<String>,
@@ -360,7 +363,7 @@ enum Cmd {
 
 /// Every target `apply` can write, in dispatch order. The source of truth for
 /// `--only`: its validation list and the skip flags derived from it.
-const TARGETS: [&str; 15] = [
+const TARGETS: [&str; 16] = [
     "noctalia",
     "niri",
     "teleia",
@@ -376,6 +379,7 @@ const TARGETS: [&str; 15] = [
     "lazygit",
     "bat",
     "fastfetch",
+    "btop",
 ];
 
 /// Whether `target` is skipped this run. With no `--only` it is the target's
@@ -417,6 +421,7 @@ fn main() -> Result<()> {
             println!("zsh fragment      : {}", zsh_path()?.display());
             println!("sddm greeter bg   : {}", sddm_greeter_bg_path().display());
             println!("sddm greeter conf : {}", sddm_greeter_conf_path().display());
+            println!("btop theme        : {}", btop_theme_path()?.display());
         }
         Cmd::Apply {
             theme,
@@ -437,6 +442,7 @@ fn main() -> Result<()> {
             no_lazygit,
             no_bat,
             no_fastfetch,
+            no_btop,
             only,
             reload,
             light,
@@ -465,6 +471,7 @@ fn main() -> Result<()> {
             let no_lazygit = skip_target(&only, "lazygit", no_lazygit);
             let no_bat = skip_target(&only, "bat", no_bat);
             let no_fastfetch = skip_target(&only, "fastfetch", no_fastfetch);
+            let no_btop = skip_target(&only, "btop", no_btop);
             let (theme, wallpaper) = if let Some(hex) = color {
                 // A fixed palette accented with an arbitrary colour. clap
                 // already rejects combining it with --extract or --theme.
@@ -551,6 +558,9 @@ fn main() -> Result<()> {
             }
             if !no_fastfetch {
                 println!("  {}", apply_fastfetch(&theme, dry_run)?);
+            }
+            if !no_btop {
+                println!("  {}", apply_btop(&theme, dry_run)?);
             }
             if reload && !dry_run {
                 for line in reload_live_apps() {
@@ -1804,6 +1814,135 @@ fn bat_theme_path() -> Result<PathBuf> {
 /// cache is slow (~1s), so only do it when the generated theme actually
 /// changed: on a torch re-apply the body is identical and the rebuild is
 /// skipped.
+fn btop_theme_path() -> Result<PathBuf> {
+    Ok(xdg_config()?.join("btop/themes/grogu.theme"))
+}
+
+/// A btop++ theme from the palette. btop fills any unset key with its default,
+/// so this sets the surfaces, boxes and the meter/graph gradients that carry
+/// the palette's colours.
+fn btop_theme(t: &Theme) -> String {
+    let Theme {
+        bg,
+        bg_hl,
+        fg,
+        dim,
+        accent,
+        red,
+        green,
+        yellow,
+        blue,
+        purple,
+        cyan,
+        orange,
+        magenta,
+        ..
+    } = t;
+    format!(
+        "# grogu-generated btop theme\n\
+         theme[main_bg]=\"{bg}\"\n\
+         theme[main_fg]=\"{fg}\"\n\
+         theme[title]=\"{fg}\"\n\
+         theme[hi_fg]=\"{accent}\"\n\
+         theme[selected_bg]=\"{bg_hl}\"\n\
+         theme[selected_fg]=\"{accent}\"\n\
+         theme[inactive_fg]=\"{dim}\"\n\
+         theme[graph_text]=\"{fg}\"\n\
+         theme[meter_bg]=\"{bg_hl}\"\n\
+         theme[proc_misc]=\"{green}\"\n\
+         theme[cpu_box]=\"{dim}\"\n\
+         theme[mem_box]=\"{dim}\"\n\
+         theme[net_box]=\"{dim}\"\n\
+         theme[proc_box]=\"{dim}\"\n\
+         theme[div_line]=\"{dim}\"\n\
+         theme[temp_start]=\"{green}\"\n\
+         theme[temp_mid]=\"{yellow}\"\n\
+         theme[temp_end]=\"{red}\"\n\
+         theme[cpu_start]=\"{cyan}\"\n\
+         theme[cpu_mid]=\"{blue}\"\n\
+         theme[cpu_end]=\"{purple}\"\n\
+         theme[free_start]=\"{green}\"\n\
+         theme[free_mid]=\"{cyan}\"\n\
+         theme[free_end]=\"{blue}\"\n\
+         theme[cached_start]=\"{blue}\"\n\
+         theme[cached_mid]=\"{purple}\"\n\
+         theme[cached_end]=\"{magenta}\"\n\
+         theme[available_start]=\"{yellow}\"\n\
+         theme[available_mid]=\"{orange}\"\n\
+         theme[available_end]=\"{red}\"\n\
+         theme[used_start]=\"{green}\"\n\
+         theme[used_mid]=\"{yellow}\"\n\
+         theme[used_end]=\"{red}\"\n\
+         theme[download_start]=\"{cyan}\"\n\
+         theme[download_mid]=\"{blue}\"\n\
+         theme[download_end]=\"{purple}\"\n\
+         theme[upload_start]=\"{orange}\"\n\
+         theme[upload_mid]=\"{red}\"\n\
+         theme[upload_end]=\"{magenta}\"\n\
+         theme[process_start]=\"{cyan}\"\n\
+         theme[process_mid]=\"{blue}\"\n\
+         theme[process_end]=\"{purple}\"\n"
+    )
+}
+
+/// Point btop's config at the grogu theme, if btop has a config to point. btop
+/// rewrites its own `btop.conf` on exit, so this edits in place when the file
+/// exists and otherwise leaves a hint. Returns a suffix for the apply message.
+fn set_btop_theme_pref() -> Result<String> {
+    let conf = xdg_config()?.join("btop/btop.conf");
+    let Ok(cur) = fs::read_to_string(&conf) else {
+        return Ok(format!(
+            "; set `color_theme = \"grogu\"` in {} to use it",
+            conf.display()
+        ));
+    };
+    if cur
+        .lines()
+        .any(|l| l.trim_start().starts_with("color_theme") && l.contains("\"grogu\""))
+    {
+        return Ok(String::new());
+    }
+    let mut set = false;
+    let mut out: Vec<String> = cur
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("color_theme") {
+                set = true;
+                "color_theme = \"grogu\"".to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !set {
+        out.push("color_theme = \"grogu\"".to_string());
+    }
+    let mut body = out.join("\n");
+    if cur.ends_with('\n') {
+        body.push('\n');
+    }
+    atomic_write(&conf, body.as_bytes())?;
+    Ok(" — selected it in btop.conf".to_string())
+}
+
+fn apply_btop(theme: &Theme, dry_run: bool) -> Result<String> {
+    let path = btop_theme_path()?;
+    let body = btop_theme(theme);
+    if dry_run {
+        return Ok(format!(
+            "btop: would write {} bytes to {}",
+            body.len(),
+            path.display()
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| format!("mkdir {}", parent.display()))?;
+    }
+    atomic_write(&path, body.as_bytes())?;
+    let selected = set_btop_theme_pref()?;
+    Ok(format!("btop: wrote {}{selected}", path.display()))
+}
+
 fn apply_bat(theme: &Theme, dry_run: bool) -> Result<String> {
     let path = bat_theme_path()?;
     let body = bat_tmtheme(theme);
@@ -2639,9 +2778,10 @@ mod tests {
     fn target_names_are_stable_and_complete() {
         // --only validates against TARGETS and its help lists the same names;
         // this pins the count so a new apply_* target isn't forgotten here.
-        assert_eq!(TARGETS.len(), 15);
+        assert_eq!(TARGETS.len(), 16);
         assert!(TARGETS.contains(&"sddm"));
         assert!(TARGETS.contains(&"bat"));
+        assert!(TARGETS.contains(&"btop"));
     }
 
     #[test]
@@ -3082,5 +3222,22 @@ mod tests {
             (near_grey.a, near_grey.b),
             "fallback = most saturated"
         );
+    }
+
+    #[test]
+    fn btop_theme_carries_the_palette() {
+        let t = find_predefined("thanatos").unwrap();
+        let th = btop_theme(&t);
+        assert!(th.contains(&format!("theme[main_bg]=\"{}\"", t.bg)), "{th}");
+        assert!(th.contains(&format!("theme[main_fg]=\"{}\"", t.fg)), "{th}");
+        assert!(
+            th.contains(&format!("theme[hi_fg]=\"{}\"", t.accent)),
+            "{th}"
+        );
+        assert!(
+            th.contains(&format!("theme[temp_end]=\"{}\"", t.red)),
+            "{th}"
+        );
+        assert!(TARGETS.contains(&"btop"));
     }
 }

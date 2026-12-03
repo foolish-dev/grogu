@@ -14,6 +14,7 @@ desktop in one shot:
 | **[tmux](https://github.com/tmux/tmux)** | writes `~/.config/tmux/grogu.conf` (panes, messages, full status bar). Activate with `source-file ~/.config/tmux/grogu.conf` as the last line of `tmux.conf`; `--reload` re-sources it on a running server. |
 | **SDDM greeter** | with `--extract`, copies the wallpaper into the noctalia SDDM theme's `Assets/background.png` and patches the `m*` colour keys in its `theme.conf`, so the login screen mirrors the desktop. Skips quietly when the theme isn't installed, or when the files are read-only — a deliberately locked/pinned login screen is left untouched (no "fix the permissions" nag). |
 | **keyboard backlight** | `asusctl aura effect static` on ASUS Aura keyboards. In extract mode the LED takes the wallpaper's **main colour by area** (brightened for the keys); for a predefined or `--color` theme it takes the theme's accent. Skips when `asusctl`/`asusd` is unavailable. |
+| **[btop](https://github.com/aristocratos/btop)** | writes `~/.config/btop/themes/grogu.theme` (surfaces, boxes and the meter/graph gradients) and selects it in `btop.conf` if present. |
 
 Four themes ship: `tokyo-night`, `catppuccin`, `dracula`, and `thanatos`
 (a fixed dark crimson). Pin any accent colour with `--color <hex>` (the
