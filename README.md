@@ -12,8 +12,8 @@ desktop in one shot:
 | **[kitty](https://sw.kovidgoyal.net/kitty/)** | writes `~/.config/kitty/grogu.conf`. Activate by adding `include grogu.conf` to `kitty.conf` once; reload with `--reload`, `kill -SIGUSR1 $(pgrep kitty)`, or kitty's default `Ctrl+Shift+F5`. |
 | **[ghostty](https://ghostty.org)** | writes `~/.config/ghostty/themes/grogu`. Activate by adding `theme = grogu` to `~/.config/ghostty/config`; ghostty live-reloads on save. |
 | **[tmux](https://github.com/tmux/tmux)** | writes `~/.config/tmux/grogu.conf` (panes, messages, full status bar). Activate with `source-file ~/.config/tmux/grogu.conf` as the last line of `tmux.conf`; `--reload` re-sources it on a running server. |
-| **SDDM greeter** | with `--extract`, copies the wallpaper into the noctalia SDDM theme's `Assets/background.png` and patches the `m*` colour keys in its `theme.conf`, so the login screen mirrors the desktop. Skips with a note when the theme isn't installed or files aren't writable. |
-| **keyboard backlight** | `asusctl aura effect static -c <primary accent>` on ASUS Aura keyboards. Skips when `asusctl`/`asusd` is unavailable. |
+| **SDDM greeter** | with `--extract`, copies the wallpaper into the noctalia SDDM theme's `Assets/background.png` and patches the `m*` colour keys in its `theme.conf`, so the login screen mirrors the desktop. Skips quietly when the theme isn't installed, or when the files are read-only — a deliberately locked/pinned login screen is left untouched (no "fix the permissions" nag). |
+| **keyboard backlight** | `asusctl aura effect static` on ASUS Aura keyboards. In extract mode the LED takes the wallpaper's **main colour by area** (brightened for the keys); for a predefined or `--color` theme it takes the theme's accent. Skips when `asusctl`/`asusd` is unavailable. |
 
 Four themes ship: `tokyo-night`, `catppuccin`, `dracula`, and `thanatos`
 (a fixed dark crimson). Pin any accent colour with `--color <hex>` (the
@@ -70,6 +70,14 @@ The extracted palette lands in every target:
   exact extracted palette as a `grogu_palette` JSON pref. teleia v0.2+
   reads the palette on SIGUSR1 (sent by `--reload`) and paints with the
   wallpaper-derived colours; older teleias just use the nearest theme.
+- **keyboard backlight** — the LED takes the wallpaper's *main colour by
+  area*: among the clusters that are actually colourful (not grey/black)
+  and not near-white, the one maximising area × saturation. So the keys
+  match the wallpaper's dominant colour (a green wallpaper lights them
+  green) rather than a small vivid detail or a shared background — and
+  wallpapers that differ only in a small logo over a shared background
+  still come out distinct. The result is brightened so it reads vividly
+  on the keys even when the wallpaper's colour is a dark mid-tone.
 
 Wallpaper source resolution order:
 
