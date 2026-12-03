@@ -15,14 +15,14 @@ desktop in one shot:
 | **SDDM greeter** | with `--extract`, copies the wallpaper into the noctalia SDDM theme's `Assets/background.png` and patches the `m*` colour keys in its `theme.conf`, so the login screen mirrors the desktop. Skips with a note when the theme isn't installed or files aren't writable. |
 | **keyboard backlight** | `asusctl aura effect static -c <primary accent>` on ASUS Aura keyboards. Skips when `asusctl`/`asusd` is unavailable. |
 
-Three themes ship: `tokyo-night`, `catppuccin`, `dracula`. Or extract
-a palette directly from the current wallpaper (see "v2: wallpaper
-extraction" below).
+Four themes ship: `tokyo-night`, `catppuccin`, `dracula`, and `thanatos`
+(a fixed dark crimson). Or extract a palette directly from the current
+wallpaper (see "v2: wallpaper extraction" below).
 
 ```sh
 cargo install --path .
 
-grogu list                       # tokyo-night / catppuccin / dracula
+grogu list                       # tokyo-night / catppuccin / dracula / thanatos
 grogu paths                      # everywhere grogu reads or writes
 grogu apply                      # defaults to teleia's stored theme pref
 grogu apply --theme catppuccin
