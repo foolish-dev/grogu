@@ -2259,24 +2259,35 @@ const MIN_ACCENT_CHROMA: f32 = 30.0;
 /// or near-black — a dark background or shadow — and are skipped so the LED
 /// takes the most prominent *coloured* region instead.
 const MAIN_COLOUR_MIN_CHROMA: f32 = 15.0;
+/// Lightness ceiling for the "main colour by area" (the keyboard backlight).
+/// Clusters above it are near-white — light text or a pale wash — and are
+/// skipped so they don't outscore a wallpaper's actual accent on area×chroma.
+const MAIN_COLOUR_MAX_L: f32 = 85.0;
 
-/// The wallpaper's main colour by area: the most populous cluster whose Lab
-/// chroma clears `MAIN_COLOUR_MIN_CHROMA` (so a grey/black background is
-/// skipped), falling back to the most saturated cluster, then a neutral grey,
-/// for an essentially colourless image. `clusters` is (area fraction, Lab);
-/// order does not matter.
+/// The wallpaper's main colour, scored by area weighted by saturation. Among
+/// clusters that are actually colourful (chroma ≥ `MAIN_COLOUR_MIN_CHROMA`) and
+/// not near-white (L ≤ `MAIN_COLOUR_MAX_L`), the winner maximises
+/// area × chroma. This picks a large coloured background when there is one
+/// (e.g. the reaper wallpapers) yet still finds a small vivid logo over a
+/// shared neutral background (e.g. the amdgruv set), where plain "most
+/// populous" would always land on the shared background or its light text.
+/// Falls back to the most saturated cluster, then a neutral grey, for an
+/// essentially colourless image. `clusters` is (area fraction, Lab).
 fn main_colour_by_area(clusters: &[(f32, Lab)]) -> Lab {
-    let chroma2 = |c: &Lab| c.a * c.a + c.b * c.b;
-    let mut by_area: Vec<(f32, Lab)> = clusters.to_vec();
-    by_area.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    by_area
+    let chroma = |c: &Lab| (c.a * c.a + c.b * c.b).sqrt();
+    clusters
         .iter()
+        .filter(|(_, c)| chroma(c) >= MAIN_COLOUR_MIN_CHROMA && c.l <= MAIN_COLOUR_MAX_L)
+        .max_by(|(pa, ca), (pb, cb)| {
+            (pa * chroma(ca))
+                .partial_cmp(&(pb * chroma(cb)))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .map(|&(_, c)| c)
-        .find(|c| chroma2(c).sqrt() >= MAIN_COLOUR_MIN_CHROMA)
         .or_else(|| {
             clusters.iter().map(|&(_, c)| c).max_by(|x, y| {
-                chroma2(x)
-                    .partial_cmp(&chroma2(y))
+                chroma(x)
+                    .partial_cmp(&chroma(y))
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
         })
@@ -2358,11 +2369,8 @@ fn extract_palette(path: &Path) -> Result<Theme> {
 
     let black_lab = Lab::new(bg_lab.l * 0.5, bg_lab.a, bg_lab.b);
 
-    // The keyboard colour (see apply_kbd): the wallpaper's MAIN colour by area —
-    // the most populous cluster — but skipping near-neutral (grey/black)
-    // clusters so a dark background can't win, and so wallpapers that share a
-    // grey background still differ by their own colour. Falls back to the most
-    // saturated cluster if the image is essentially colourless.
+    // The keyboard colour (see apply_kbd): the wallpaper's main colour, picked
+    // by area weighted by saturation — see main_colour_by_area.
     let by_area: Vec<(f32, Lab)> = sorted.iter().map(|c| (c.percentage, c.centroid)).collect();
     let dominant = backlight_hex(main_colour_by_area(&by_area));
 
@@ -3028,22 +3036,40 @@ mod tests {
     }
 
     #[test]
-    fn main_colour_by_area_skips_neutral_backgrounds() {
-        // A big dark-grey background + a smaller vivid green: the green wins
-        // because the grey is below the chroma floor, even though it covers more.
-        let grey = Lab::new(12.0, 1.0, -1.0);
+    fn main_colour_by_area_scores_area_times_chroma() {
+        let grey = Lab::new(12.0, 1.0, -1.0); // below the chroma floor
         let green = Lab::new(60.0, -45.0, 40.0);
+        let blue = Lab::new(50.0, 10.0, -50.0);
+        // A big near-neutral background + a smaller vivid green: the green wins
+        // because the grey is below the chroma floor, even though it covers more.
         let got = main_colour_by_area(&[(0.8, grey), (0.2, green)]);
         assert_eq!((got.a, got.b), (green.a, green.b), "should pick the green");
-        // Two colourful clusters: the more populous one wins.
-        let blue = Lab::new(50.0, 10.0, -50.0);
+        // Two colourful clusters of similar chroma: the larger area wins.
         let got = main_colour_by_area(&[(0.3, green), (0.7, blue)]);
         assert_eq!(
             (got.a, got.b),
             (blue.a, blue.b),
-            "most populous colour wins"
+            "larger coloured area wins"
         );
-        // Essentially colourless image: fall back to the most saturated cluster.
+    }
+
+    #[test]
+    fn main_colour_by_area_skips_near_white_text() {
+        // The amdgruv case: a large near-white cream (light text, L≈87) has a
+        // higher area×chroma than a small coloured logo, but the L cap excludes
+        // it so the logo — the colour that distinguishes the wallpaper — wins.
+        // Raw area×chroma favours the cream (0.6%·22 ≈ 13 > 0.2%·28 ≈ 6), so
+        // only the L cap makes the logo win.
+        let cream = Lab::new(87.5, 2.0, 22.0); // chroma ~22, area 0.6%
+        let logo = Lab::new(50.0, -20.0, 20.0); // chroma ~28, area 0.2%
+        let got = main_colour_by_area(&[(0.006, cream), (0.002, logo)]);
+        assert_eq!((got.a, got.b), (logo.a, logo.b), "near-white text excluded");
+    }
+
+    #[test]
+    fn main_colour_by_area_falls_back_when_colourless() {
+        // No cluster clears the chroma floor → fall back to the most saturated.
+        let grey = Lab::new(12.0, 1.0, -1.0);
         let near_grey = Lab::new(40.0, 3.0, 2.0);
         let got = main_colour_by_area(&[(0.9, grey), (0.1, near_grey)]);
         assert_eq!(
