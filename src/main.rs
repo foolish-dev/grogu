@@ -421,6 +421,21 @@ fn main() -> Result<()> {
             println!("zsh fragment      : {}", zsh_path()?.display());
             println!("sddm greeter bg   : {}", sddm_greeter_bg_path().display());
             println!("sddm greeter conf : {}", sddm_greeter_conf_path().display());
+            let cache = grogu_cache_dir()?;
+            println!(
+                "starship config   : {}",
+                cache.join("starship.toml").display()
+            );
+            println!("fuzzel config     : {}", cache.join("fuzzel.ini").display());
+            println!(
+                "lazygit overlay   : {}",
+                cache.join("lazygit.yml").display()
+            );
+            println!("bat/delta theme   : {}", bat_theme_path()?.display());
+            println!(
+                "fastfetch logo    : {}",
+                xdg_config()?.join("fastfetch/grogu-logo.txt").display()
+            );
             println!("btop theme        : {}", btop_theme_path()?.display());
         }
         Cmd::Apply {
