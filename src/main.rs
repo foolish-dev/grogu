@@ -261,8 +261,8 @@ enum Cmd {
     Apply {
         /// Theme slug (tokyo-night, catppuccin, dracula, thanatos).
         /// Default: read from teleia's prefs, or fall back to tokyo-night.
-        /// Ignored when --extract is set.
-        #[arg(long, short)]
+        /// Cannot be combined with --extract or --color.
+        #[arg(long, short, conflicts_with = "extract")]
         theme: Option<String>,
         /// Extract the palette from a wallpaper image instead of using
         /// a predefined theme. Pass a path explicitly, or omit the value
@@ -273,7 +273,7 @@ enum Cmd {
         /// Pin every target to a fixed palette accented with this colour
         /// (`#rrggbb` or `rrggbb`): the thanatos dark base re-accented, so the
         /// Noctalia bar, SDDM greeter and keyboard take your colour while the
-        /// terminals stay readable. Overrides --theme and --extract.
+        /// terminals stay readable. Cannot be combined with --theme or --extract.
         #[arg(
             long,
             value_name = "HEX",
@@ -395,6 +395,11 @@ fn skip_target(only: &[String], target: &str, no_flag: bool) -> bool {
 }
 
 fn main() -> Result<()> {
+    // Rust ignores SIGPIPE, so `grogu apply | head` would panic on the first
+    // print after the reader left. Die quietly like other command-line tools.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::List => {
@@ -2760,6 +2765,21 @@ fn reload_tmux() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_extract_and_color_are_mutually_exclusive() {
+        use clap::Parser;
+        for args in [
+            ["--theme", "dracula", "--extract"],
+            ["--theme", "dracula", "--color=b01624"],
+            ["--extract", "--color=b01624", "--dry-run"],
+        ] {
+            let all = ["grogu", "apply"].into_iter().chain(args);
+            assert!(Cli::try_parse_from(all).is_err(), "{args:?} was accepted");
+        }
+        assert!(Cli::try_parse_from(["grogu", "apply", "--theme", "dracula"]).is_ok());
+        assert!(Cli::try_parse_from(["grogu", "apply", "--extract"]).is_ok());
+    }
     use serde_json::json;
 
     #[test]
