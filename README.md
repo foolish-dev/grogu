@@ -74,6 +74,14 @@ wallpaper itself instead of reading a predefined theme. The pipeline:
    raising Lab lightness, hue and chroma untouched. (Predefined themes
    use their upstream's canonical bright values instead.)
 
+7. Take the wallpaper's **main colour** — the coloured cluster with the
+   largest area × chroma, ignoring near-grey and near-white ones — as the
+   two colours that are shown outside a terminal. The **UI accent**
+   (Noctalia's primary, the niri focus ring, Hyprland's border) keeps its
+   hue and saturation with the brightness brought into a readable band.
+   The **keyboard and lightbar** get the same hue at full brightness, so an
+   LED shows the wallpaper's colour, not a paler one.
+
 The extracted palette lands in every target:
 
 - **Noctalia** — the same `palettes/Grogu.json` as predefined mode,

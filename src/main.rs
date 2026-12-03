@@ -2459,7 +2459,7 @@ fn patch_theme_conf(existing: &str, colors: &Value) -> String {
 // -------- v2: palette extraction from a wallpaper image --------
 
 use kmeans_colors::{get_kmeans_hamerly, Kmeans, Sort};
-use palette::{cast::from_component_slice, FromColor, IntoColor, Lab, Srgb};
+use palette::{cast::from_component_slice, FromColor, Hsv, IntoColor, Lab, Srgb};
 use std::path::Path;
 
 /// Decide which wallpaper to extract from. Precedence:
@@ -2515,10 +2515,13 @@ const MIN_ACCENT_CHROMA: f32 = 30.0;
 /// or near-black — a dark background or shadow — and are skipped so the LED
 /// takes the most prominent *coloured* region instead.
 const MAIN_COLOUR_MIN_CHROMA: f32 = 15.0;
-/// Chroma floor for the keyboard LED colour (see `backlight_hex`). Higher than
-/// `MIN_ACCENT_CHROMA` so the brighter LED band still reads as a saturated
-/// colour instead of washing out toward white.
-const BACKLIGHT_MIN_CHROMA: f32 = 40.0;
+/// Saturation floor for the keyboard LED colour (see `backlight_hex`): a
+/// muted wallpaper colour still has to read as a colour on an LED, which
+/// washes out toward white far sooner than a screen does.
+const BACKLIGHT_MIN_SATURATION: f32 = 0.65;
+/// Saturation floor for the UI accent taken from the wallpaper (`ui_accent`),
+/// so a near-grey main colour still gives an accent that reads as a colour.
+const ACCENT_MIN_SATURATION: f32 = 0.45;
 /// Lightness ceiling for the "main colour by area" (the keyboard backlight).
 /// Clusters above it are near-white — light text or a pale wash — and are
 /// skipped so they don't outscore a wallpaper's actual accent on area×chroma.
@@ -2632,7 +2635,8 @@ fn extract_palette(path: &Path) -> Result<Theme> {
     // The keyboard colour (see apply_kbd): the wallpaper's main colour, picked
     // by area weighted by saturation — see main_colour_by_area.
     let by_area: Vec<(f32, Lab)> = sorted.iter().map(|c| (c.percentage, c.centroid)).collect();
-    let dominant = backlight_hex(main_colour_by_area(&by_area));
+    let main = main_colour_by_area(&by_area);
+    let dominant = backlight_hex(main);
 
     let t = Theme {
         slug: "grogu-extracted".into(),
@@ -2658,9 +2662,11 @@ fn extract_palette(path: &Path) -> Result<Theme> {
         bright_blue: lab_to_hex(brighten(blue)),
         bright_purple: lab_to_hex(brighten(purple)),
         bright_cyan: lab_to_hex(brighten(cyan)),
-        // Extracted palettes keep the previous behaviour: the UI accent is the
-        // palette's blue.
-        accent: lab_to_hex(blue),
+        // The UI accent is the wallpaper's own main colour, so the bar, the
+        // focus ring and the keyboard all show the colour the image is made of.
+        // (It used to be the palette's blue: a hue grogu steers toward 230°
+        // whatever the wallpaper, which put a cyan bar over a crimson image.)
+        accent: lab_to_hex(ui_accent(main)),
     };
     Ok(t)
 }
@@ -2740,22 +2746,33 @@ fn hue_distance(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
-/// A Lab colour fit for an LED backlight: bright (L clamped 70–88) and at
-/// least `BACKLIGHT_MIN_CHROMA` saturated (scaled up, hue preserved), so a dark
-/// or muted dominant cluster still shows as a vivid, well-lit colour on the
-/// keys rather than a dim mid-tone.
+/// A colour fit for an LED backlight: the given hue at full value, at least
+/// `BACKLIGHT_MIN_SATURATION` saturated, so a dark or muted main colour still
+/// shows as that colour, well lit, on the keys.
 fn backlight_hex(c: Lab) -> String {
-    let l = c.l.clamp(70.0, 88.0);
-    let chroma = (c.a * c.a + c.b * c.b).sqrt();
-    let (a, b) = if chroma < 1e-3 {
-        (BACKLIGHT_MIN_CHROMA, 0.0)
-    } else if chroma < BACKLIGHT_MIN_CHROMA {
-        let s = BACKLIGHT_MIN_CHROMA / chroma;
-        (c.a * s, c.b * s)
-    } else {
-        (c.a, c.b)
-    };
-    lab_to_hex(Lab::new(l, a, b))
+    // An LED's brightness is its own; what the colour value has to carry is
+    // the hue. So keep the wallpaper's hue, drive the value to full and hold
+    // the saturation up. (This used to raise Lab lightness to 70-88, which in
+    // sRGB can only be reached by adding white: crimson came out pink.)
+    let rgb: Srgb = Srgb::from_color(c);
+    let mut hsv = Hsv::from_color(rgb);
+    hsv.value = 1.0;
+    hsv.saturation = hsv.saturation.max(BACKLIGHT_MIN_SATURATION);
+    let out: Srgb<u8> = Srgb::from_color(hsv).into_format();
+    format!("#{:02x}{:02x}{:02x}", out.red, out.green, out.blue)
+}
+
+/// The wallpaper's main colour as a UI accent: its hue and saturation, with
+/// the brightness brought into the band that reads on the dark background
+/// without glaring. Done in HSV, not Lab lightness: a dark crimson lifted in
+/// Lab keeps its small chroma and turns dusty, where lifting its value keeps
+/// it crimson.
+fn ui_accent(main: Lab) -> Lab {
+    let rgb: Srgb = Srgb::from_color(main);
+    let mut hsv = Hsv::from_color(rgb);
+    hsv.value = hsv.value.clamp(0.68, 0.90);
+    hsv.saturation = hsv.saturation.max(ACCENT_MIN_SATURATION);
+    Lab::from_color(Srgb::from_color(hsv))
 }
 
 fn lab_to_hex(c: Lab) -> String {
@@ -2924,6 +2941,41 @@ mod tests {
             hypr_border_lua(&t),
             r#"hl.config({ general = { col = { active_border = "rgba(b01624ff)" } } })"#
         );
+    }
+
+    /// (red, green, blue) of a `#rrggbb` string.
+    fn channels(hex: &str) -> (u8, u8, u8) {
+        let n = u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap();
+        ((n >> 16) as u8, (n >> 8) as u8, n as u8)
+    }
+
+    #[test]
+    fn a_dark_crimson_stays_crimson_on_the_led_and_in_the_ui() {
+        // The reaper wallpaper's main cluster: dark, saturated red.
+        let crimson: Lab = Srgb::new(0x6a_u8, 0x12, 0x1c)
+            .into_format::<f32>()
+            .into_color();
+        // LED: full brightness, and still red -- not the pink a Lab-lightness
+        // lift produced (#f19090 had green and blue at 0x90).
+        let (r, g, b) = channels(&backlight_hex(crimson));
+        assert_eq!(r, 0xff);
+        assert!(g < 0x60 && b < 0x60, "washed out: {r:02x}{g:02x}{b:02x}");
+        // UI accent: bright enough to read, same hue, not the palette's blue.
+        let (r, g, b) = channels(&lab_to_hex(ui_accent(crimson)));
+        assert!(r >= 0xa0, "too dark to read: {r:02x}{g:02x}{b:02x}");
+        assert!(g < r / 2 && b < r / 2, "not crimson: {r:02x}{g:02x}{b:02x}");
+    }
+
+    #[test]
+    fn a_grey_main_colour_still_gives_coloured_output() {
+        let grey: Lab = Srgb::new(0x80_u8, 0x7c, 0x78)
+            .into_format::<f32>()
+            .into_color();
+        for hex in [backlight_hex(grey), lab_to_hex(ui_accent(grey))] {
+            let (r, g, b) = channels(&hex);
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            assert!(max - min > 0x40, "{hex} reads as grey");
+        }
     }
 
     #[test]
