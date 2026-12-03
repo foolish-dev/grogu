@@ -2259,6 +2259,10 @@ const MIN_ACCENT_CHROMA: f32 = 30.0;
 /// or near-black — a dark background or shadow — and are skipped so the LED
 /// takes the most prominent *coloured* region instead.
 const MAIN_COLOUR_MIN_CHROMA: f32 = 15.0;
+/// Chroma floor for the keyboard LED colour (see `backlight_hex`). Higher than
+/// `MIN_ACCENT_CHROMA` so the brighter LED band still reads as a saturated
+/// colour instead of washing out toward white.
+const BACKLIGHT_MIN_CHROMA: f32 = 40.0;
 /// Lightness ceiling for the "main colour by area" (the keyboard backlight).
 /// Clusters above it are near-white — light text or a pale wash — and are
 /// skipped so they don't outscore a wallpaper's actual accent on area×chroma.
@@ -2480,16 +2484,17 @@ fn hue_distance(a: f32, b: f32) -> f32 {
     d.min(360.0 - d)
 }
 
-/// A Lab colour fit for an LED backlight: bright (L clamped 55–75) and at
-/// least `MIN_ACCENT_CHROMA` saturated (scaled up, hue preserved), so a dark
-/// or muted dominant cluster still shows as a visible colour on the keys.
+/// A Lab colour fit for an LED backlight: bright (L clamped 70–88) and at
+/// least `BACKLIGHT_MIN_CHROMA` saturated (scaled up, hue preserved), so a dark
+/// or muted dominant cluster still shows as a vivid, well-lit colour on the
+/// keys rather than a dim mid-tone.
 fn backlight_hex(c: Lab) -> String {
-    let l = c.l.clamp(55.0, 75.0);
+    let l = c.l.clamp(70.0, 88.0);
     let chroma = (c.a * c.a + c.b * c.b).sqrt();
     let (a, b) = if chroma < 1e-3 {
-        (MIN_ACCENT_CHROMA, 0.0)
-    } else if chroma < MIN_ACCENT_CHROMA {
-        let s = MIN_ACCENT_CHROMA / chroma;
+        (BACKLIGHT_MIN_CHROMA, 0.0)
+    } else if chroma < BACKLIGHT_MIN_CHROMA {
+        let s = BACKLIGHT_MIN_CHROMA / chroma;
         (c.a * s, c.b * s)
     } else {
         (c.a, c.b)
