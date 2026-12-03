@@ -85,6 +85,12 @@ struct Theme {
     bright_blue: String,
     bright_purple: String,
     bright_cyan: String,
+    /// The UI primary accent — the one colour the desktop chrome leans on
+    /// (Noctalia's `mPrimary`). For the predefined and extracted palettes it
+    /// equals `blue`, so their look is unchanged; the `thanatos` theme sets it
+    /// to the fixed crimson so the chrome stays crimson while the ANSI slots
+    /// (`blue` et al.) keep their own hues and terminals stay readable.
+    accent: String,
 }
 
 fn predefined_themes() -> Vec<Theme> {
@@ -113,6 +119,7 @@ fn predefined_themes() -> Vec<Theme> {
             bright_blue: "#8db0ff".into(),
             bright_purple: "#c7a9ff".into(),
             bright_cyan: "#a4daff".into(),
+            accent: "#7aa2f7".into(),
         },
         Theme {
             slug: "catppuccin".into(),
@@ -139,6 +146,7 @@ fn predefined_themes() -> Vec<Theme> {
             bright_blue: "#89b4fa".into(),
             bright_purple: "#cba6f7".into(),
             bright_cyan: "#94e2d5".into(),
+            accent: "#89b4fa".into(),
         },
         Theme {
             slug: "dracula".into(),
@@ -166,6 +174,40 @@ fn predefined_themes() -> Vec<Theme> {
             bright_blue: "#a4ffff".into(),
             bright_purple: "#d6acff".into(),
             bright_cyan: "#a4ffff".into(),
+            accent: "#8be9fd".into(),
+        },
+        Theme {
+            slug: "thanatos".into(),
+            extracted: false,
+            dominant: String::new(),
+            // Dark, faintly warm base; bg_hl is the same muted crimson the niri
+            // focus-ring uses for its inactive colour, tying the whole desktop
+            // together.
+            bg: "#1a1419".into(),
+            bg_hl: "#3a2328".into(),
+            fg: "#e3d9dc".into(),
+            dim: "#6b5560".into(),
+            black: "#120f14".into(),
+            light_fg: "#cdbfc5".into(),
+            // Crimson is the ANSI red and the brand colour; the other slots stay
+            // distinct so terminals and syntax highlighting remain readable.
+            red: "#b01624".into(),
+            green: "#6a9e5a".into(),
+            yellow: "#c9a94e".into(),
+            blue: "#5a7fb0".into(),
+            purple: "#9a6ab0".into(),
+            cyan: "#5aa0a0".into(),
+            orange: "#d0633a".into(),
+            magenta: "#c23a5a".into(),
+            bright_red: "#e03549".into(),
+            bright_green: "#83c06f".into(),
+            bright_yellow: "#e0c066".into(),
+            bright_blue: "#7a9fd0".into(),
+            bright_purple: "#b98ad0".into(),
+            bright_cyan: "#78c0c0".into(),
+            // The fixed thanatos crimson: the desktop chrome (Noctalia primary,
+            // etc.) stays crimson regardless of the ANSI slots above.
+            accent: "#b01624".into(),
         },
     ]
 }
@@ -179,7 +221,7 @@ fn find_predefined(slug: &str) -> Option<Theme> {
     name = "grogu",
     version,
     about = "Paint Noctalia + niri + teleia + vim with one theme",
-    long_about = "grogu propagates a Tokyo Night / Catppuccin / Dracula palette across the desktop. \
+    long_about = "grogu propagates a Tokyo Night / Catppuccin / Dracula / thanatos (fixed crimson) palette across the desktop. \
 Designed to run as a Noctalia post-wallpaper-change hook so the system re-themes on every wallpaper rotation."
 )]
 struct Cli {
@@ -191,7 +233,7 @@ struct Cli {
 enum Cmd {
     /// Write theme files for every target.
     Apply {
-        /// Theme slug (tokyo-night, catppuccin, dracula).
+        /// Theme slug (tokyo-night, catppuccin, dracula, thanatos).
         /// Default: read from teleia's prefs, or fall back to tokyo-night.
         /// Ignored when --extract is set.
         #[arg(long, short)]
@@ -757,7 +799,7 @@ fn noctalia_palette(t: &Theme) -> Value {
 // greeter's theme.conf takes.
 fn noctalia_m_colors(t: &Theme) -> Value {
     serde_json::json!({
-        "mPrimary": t.blue,
+        "mPrimary": t.accent,
         "mOnPrimary": t.bg,
         "mSecondary": t.purple,
         "mOnSecondary": t.bg,
@@ -2307,6 +2349,9 @@ fn extract_palette(path: &Path) -> Result<Theme> {
         bright_blue: lab_to_hex(brighten(blue)),
         bright_purple: lab_to_hex(brighten(purple)),
         bright_cyan: lab_to_hex(brighten(cyan)),
+        // Extracted palettes keep the previous behaviour: the UI accent is the
+        // palette's blue.
+        accent: lab_to_hex(blue),
     };
     Ok(t)
 }
@@ -2709,7 +2754,7 @@ mod tests {
 
     #[test]
     fn orange_and_magenta_are_distinct_accents_that_reach_vim() {
-        for slug in ["tokyo-night", "catppuccin", "dracula"] {
+        for slug in ["tokyo-night", "catppuccin", "dracula", "thanatos"] {
             let t = find_predefined(slug).unwrap();
             assert!(!t.orange.is_empty() && !t.magenta.is_empty(), "{slug}");
             // Distinct from the neighbours they sit between on the hue wheel,
@@ -2728,6 +2773,25 @@ mod tests {
                 "{slug} magenta in vim"
             );
         }
+    }
+
+    #[test]
+    fn accent_drives_noctalia_primary_and_thanatos_is_crimson() {
+        // Predefined and extracted palettes keep accent == blue, so the UI
+        // primary is unchanged for them.
+        for slug in ["tokyo-night", "catppuccin", "dracula"] {
+            let t = find_predefined(slug).unwrap();
+            assert_eq!(t.accent, t.blue, "{slug} accent must stay the blue");
+        }
+        // thanatos pins the chrome to the fixed crimson while keeping a readable
+        // ANSI blue (so terminals are not monochrome).
+        let th = find_predefined("thanatos").unwrap();
+        assert_eq!(th.accent, "#b01624");
+        assert_ne!(th.accent, th.blue, "thanatos keeps a distinct ANSI blue");
+        // mPrimary (Noctalia's primary) must read the accent, not the blue.
+        let noctalia = noctalia_scheme_variant(&th);
+        assert_eq!(noctalia["mPrimary"], "#b01624");
+        assert_eq!(noctalia["terminal"]["normal"]["blue"], th.blue);
     }
 
     #[test]
