@@ -1951,6 +1951,26 @@ fn apply_sddm_greeter(
     ])
 }
 
+/// How to report a greeter file that will not open for writing. A permission
+/// error means the file is deliberately locked — a root-owned, read-only login
+/// screen (e.g. a "pinned" greeter an admin froze) — so grogu respects it and
+/// skips quietly, with no "fix" nag: changing the perms would undo the lock,
+/// and this fires on every wallpaper change. Any other error is unexpected and
+/// shown in full.
+fn greeter_skip(what: &str, path: &Path, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        format!(
+            "sddm-greeter {what}: skipped ({} is read-only — login screen left unchanged; make it writable to let grogu theme it)",
+            path.display()
+        )
+    } else {
+        format!(
+            "sddm-greeter {what}: skipped — can't write {} ({e})",
+            path.display()
+        )
+    }
+}
+
 fn write_sddm_greeter_bg(wallpaper: Option<&Path>, dry_run: bool) -> Result<String> {
     let Some(src) = wallpaper else {
         return Ok("sddm-greeter bg: skipped (no wallpaper — only updates with --extract)".into());
@@ -1972,12 +1992,7 @@ fn write_sddm_greeter_bg(wallpaper: Option<&Path>, dry_run: bool) -> Result<Stri
     let bytes = fs::read(src).with_context(|| format!("read wallpaper {}", src.display()))?;
     let mut f = match fs::OpenOptions::new().write(true).truncate(true).open(&dst) {
         Ok(f) => f,
-        Err(e) => {
-            let p = dst.display();
-            return Ok(format!(
-                "sddm-greeter bg: skipped — can't open {p} for write ({e}); one-time fix: `sudo chown $USER:$USER {p} && sudo chmod 644 {p}`"
-            ));
-        }
+        Err(e) => return Ok(greeter_skip("bg", &dst, &e)),
     };
     use std::io::Write;
     f.write_all(&bytes)
@@ -2018,12 +2033,7 @@ fn write_sddm_greeter_colors(theme: &Theme, dry_run: bool) -> Result<String> {
     }
     let mut f = match fs::OpenOptions::new().write(true).truncate(true).open(&dst) {
         Ok(f) => f,
-        Err(e) => {
-            let p = dst.display();
-            return Ok(format!(
-                "sddm-greeter colors: skipped — can't open {p} for write ({e}); one-time fix: `sudo chmod 666 {p}`"
-            ));
-        }
+        Err(e) => return Ok(greeter_skip("colors", &dst, &e)),
     };
     use std::io::Write;
     f.write_all(patched.as_bytes())
@@ -2792,6 +2802,23 @@ mod tests {
         let noctalia = noctalia_scheme_variant(&th);
         assert_eq!(noctalia["mPrimary"], "#b01624");
         assert_eq!(noctalia["terminal"]["normal"]["blue"], th.blue);
+    }
+
+    #[test]
+    fn greeter_skip_respects_a_locked_login_screen() {
+        use std::io::{Error, ErrorKind};
+        let p = Path::new("/usr/share/sddm/themes/noctalia/theme.conf");
+        // A read-only (locked/pinned) login screen: calm skip, and crucially no
+        // chmod/sudo nag that would fire every wallpaper change and undo the lock.
+        let denied = greeter_skip("colors", p, &Error::from(ErrorKind::PermissionDenied));
+        assert!(denied.contains("read-only"), "{denied}");
+        assert!(
+            !denied.contains("chmod") && !denied.contains("sudo") && !denied.contains("666"),
+            "a locked greeter must not be nagged with a fix: {denied}"
+        );
+        // Any other error is genuinely unexpected and surfaced.
+        let other = greeter_skip("bg", p, &Error::from(ErrorKind::Other));
+        assert!(other.contains("can't write"), "{other}");
     }
 
     #[test]
