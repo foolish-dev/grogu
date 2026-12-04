@@ -1,3 +1,7 @@
+<div align="center">
+<img src="assets/banner.png" alt="grogu — one palette across the whole desktop" width="820">
+</div>
+
 # grogu
 
 Paint one palette across the whole Linux desktop, from a built-in theme, a single accent colour, or the current wallpaper.
